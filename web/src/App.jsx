@@ -389,6 +389,19 @@ export default function App({
     flash(`${c.name} moved to ${stageLabel}`);
   });
 
+  /* Meeting booked / Closed won — independent of whatever stage the company
+     is actually sitting in, and of each other. The same call un-marks one
+     that's already set: the server decides which way to toggle from the
+     company's own current state, so there's nothing to track here. */
+  const toggleMilestone = guard(async (c, to) => {
+    const { companies: rows } = await api.stamp([c.id], to);
+    merge(rows);
+    const now = rows[0]?.[to === "meeting" ? "meetingOn" : "closedOn"];
+    flash(now
+      ? `${c.name} — ${to === "meeting" ? "meeting booked" : "closed won"}`
+      : `${c.name} — ${to === "meeting" ? "meeting unmarked" : "reopened"}`);
+  });
+
   const openCompany = (c) => {
     setSelected(c);
     if (!(c.emails || []).some(m => m.dir === "in" && !m.read)) return;
@@ -1398,7 +1411,8 @@ export default function App({
         onClose={() => setSelected(null)} onEdit={openEdit}
         onStage={setStageTo} onRemove={removeCompany}
         onCompose={(c, adv = true) => compose([c], adv)}
-        onLogReply={(c) => setComposer({ mode: "log", targets: [c] })} />}
+        onLogReply={(c) => setComposer({ mode: "log", targets: [c] })}
+        onToggleMilestone={toggleMilestone} />}
 
       {/* ---- Add / edit form: generated from the vertical's columns ---- */}
       {showForm && <AddForm vertical={vertical} row={row} setRow={setRow}

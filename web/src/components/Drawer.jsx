@@ -1,4 +1,4 @@
-import { Pencil, Reply, Send, Trash2, X } from "lucide-react";
+import { CalendarCheck, Pencil, Reply, Send, Trash2, Trophy, X } from "lucide-react";
 import { S } from "../theme.js";
 import { useStages } from "../domain/stages.js";
 import { Section } from "./ui.jsx";
@@ -8,8 +8,10 @@ import { displayValue } from "../domain/columns.js";
 import { fmtDate } from "../domain/dates.js";
 
 /* The drawer never advances a stage on its own — "Write next follow-up" opens
-   the composer, and the stage dropdown below is an explicit choice. */
-export function Drawer({ c, columns, onClose, onEdit, onStage, onRemove, onCompose, onLogReply }) {
+   the composer, and the stage dropdown below is an explicit choice. Meeting
+   booked / closed won are milestones a company carries alongside whatever
+   stage it's actually on, so they toggle independently of the dropdown. */
+export function Drawer({ c, columns, onClose, onEdit, onStage, onRemove, onCompose, onLogReply, onToggleMilestone }) {
   const stages = useStages();
   const known = stages.some(s => s.id === c.stage);
   const last = stages[stages.length - 1];
@@ -82,6 +84,28 @@ export function Drawer({ c, columns, onClose, onEdit, onStage, onRemove, onCompo
         </div>
 
         <div style={S.drawerActions}>
+          {/* Independent of the stage dropdown below: a company can book a
+              meeting or close on any stage, and either can be undone by
+              pressing the same button again. */}
+          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+            <button
+              style={c.meetingOn
+                ? { ...S.wonNote, flex: 1, border: "none", cursor: "pointer", justifyContent: "center" }
+                : S.actPrimary}
+              onClick={() => onToggleMilestone(c, "meeting")}>
+              <CalendarCheck size={14} />
+              {c.meetingOn ? `Meeting · ${fmtDate(c.meetingOn)}` : "Meeting booked"}
+            </button>
+            <button
+              style={c.closedOn
+                ? { ...S.wonNote, flex: 1, border: "none", cursor: "pointer", justifyContent: "center" }
+                : S.actWin}
+              onClick={() => onToggleMilestone(c, "closed")}>
+              <Trophy size={14} />
+              {c.closedOn ? `Closed · ${fmtDate(c.closedOn)}` : "Closed — won"}
+            </button>
+          </div>
+
           {/* The stage, as the same dropdown the board rows carry. */}
           <label style={{ ...S.fieldLabel, marginBottom: 4 }}>Stage</label>
           <select

@@ -346,13 +346,21 @@ companies.post("/:id/move", async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+/* Milestones a company can carry alongside whatever custom stage it's
+   actually sitting in — not stages themselves. responded_on is stamped
+   automatically by the reply-filing path (inbound.js) and never through
+   here; meeting and closed are the two a person marks by hand. Each is
+   independent of `stage`: this never touches it, so it works the same way
+   on any pipeline regardless of what stages that vertical happens to have
+   defined. */
 const STAMPS = {
-  responded: { col: "responded_on", note: "Replied — moved to Responded" },
-  meeting:   { col: "meeting_on",   note: "Meeting booked" },
-  closed:    { col: "closed_on",    note: "Closed — won" },
+  meeting: { col: "meeting_on", note: "Meeting booked", unnote: "Meeting unmarked" },
+  closed:  { col: "closed_on",  note: "Closed — won",   unnote: "Reopened — no longer marked closed" },
 };
 
-/* The three lifecycle states the funnel empties into. */
+/* Toggles per company: stamping an unset milestone sets it to today, and
+   stamping an already-set one clears it — one button in the UI, state read
+   back off the company itself rather than tracked client-side. */
 companies.post("/stamp", async (req, res, next) => {
   try {
     const want = ids(req.body);
@@ -363,13 +371,19 @@ companies.post("/stamp", async (req, res, next) => {
 
     const out = await tx(async (client) => {
       const { rows } = await client.query(
-        `UPDATE companies
-            SET stage = $1, stage_since = CURRENT_DATE,
-                ${stamp.col} = CURRENT_DATE, updated_at = now()
-          WHERE id = ANY($2::int[]) AND org_id = $3 AND vertical_id = $4
-          RETURNING id`, [to, want, req.orgId, req.verticalId]);
-      for (const r of rows) await addHistory(client, r.id, stamp.note);
-      return rows.map(r => r.id);
+        `SELECT id, ${stamp.col} AS val FROM companies
+          WHERE id = ANY($1::int[]) AND org_id = $2 AND vertical_id = $3`,
+        [want, req.orgId, req.verticalId]);
+      const changed = [];
+      for (const r of rows) {
+        const clearing = !!r.val;
+        await client.query(
+          `UPDATE companies SET ${stamp.col} = $1, updated_at = now() WHERE id = $2`,
+          [clearing ? null : new Date().toISOString().slice(0, 10), r.id]);
+        await addHistory(client, r.id, clearing ? stamp.unnote : stamp.note);
+        changed.push(r.id);
+      }
+      return changed;
     });
 
     if (!out.length) return res.status(404).json({ error: "No such companies." });

@@ -228,11 +228,6 @@ function AccountCard({ a, multi, onPatch, onSave, onRemove, onVerify, onSendTest
         <div style={{ marginTop: 14 }}>
           {a._err && <div style={S.errBox}><AlertTriangle size={15} /><span>{a._err}</span></div>}
 
-          <Field label="Label (just for you — which mailbox this is)">
-            <input style={S.input} value={a.label} placeholder="e.g. Account 1, Jake's mailbox"
-              onChange={(e) => onPatch({ label: e.target.value })} />
-          </Field>
-
           <div style={{ display: "flex", gap: 10 }}>
             <div style={{ flex: 1 }}>
               <Field label="Email address the account signs in with">

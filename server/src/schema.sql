@@ -204,26 +204,40 @@ ALTER TABLE verticals ADD COLUMN IF NOT EXISTS followups JSONB NOT NULL DEFAULT 
 -- Seed the reply-landing stage where a pipeline plainly has one: a stage
 -- whose id or label says "responded"/"replied". Verticals without one keep
 -- '' — replies file and flag, nothing moves until the owner marks a stage.
-UPDATE verticals v SET replied_stage = (
-  SELECT s.id FROM stages s WHERE s.vertical_id = v.id
-    AND (s.id ~* 'respond|replied' OR s.label ~* 'respond|replied')
-  ORDER BY s.position LIMIT 1)
- WHERE replied_stage = '' AND EXISTS (
-  SELECT 1 FROM stages s WHERE s.vertical_id = v.id
-    AND (s.id ~* 'respond|replied' OR s.label ~* 'respond|replied'));
+--
+-- Guarded on to_regclass: `stages` and `companies` are both created further
+-- down this file (they reference `verticals`, which has to come first), so on
+-- a genuinely fresh database neither exists yet here — and there is nothing
+-- to seed or rescue on a database with no rows anyway. Without this guard the
+-- whole file runs as one implicit transaction and a fresh install never gets
+-- past this statement.
+DO $$
+BEGIN
+  IF to_regclass('stages') IS NOT NULL THEN
+    UPDATE verticals v SET replied_stage = (
+      SELECT s.id FROM stages s WHERE s.vertical_id = v.id
+        AND (s.id ~* 'respond|replied' OR s.label ~* 'respond|replied')
+      ORDER BY s.position LIMIT 1)
+     WHERE replied_stage = '' AND EXISTS (
+      SELECT 1 FROM stages s WHERE s.vertical_id = v.id
+        AND (s.id ~* 'respond|replied' OR s.label ~* 'respond|replied'));
+  END IF;
 
--- Leads stranded in the legacy 'responded' state — written by the old
--- filing rule into a stage no pipeline contains — move into their
--- vertical's marked reply-landing stage where one exists. Where none does,
--- they stay put for the Update-stage dropdown to rescue by hand. Idempotent:
--- 'responded' never matches a real stage id the wizard generates.
-UPDATE companies c SET stage = v.replied_stage, updated_at = now()
-  FROM verticals v
- WHERE v.id = c.vertical_id
-   AND c.stage = 'responded'
-   AND v.replied_stage <> ''
-   AND NOT EXISTS (SELECT 1 FROM stages s
-                    WHERE s.vertical_id = v.id AND s.id = 'responded');
+  -- Leads stranded in the legacy 'responded' state — written by the old
+  -- filing rule into a stage no pipeline contains — move into their
+  -- vertical's marked reply-landing stage where one exists. Where none does,
+  -- they stay put for the Update-stage dropdown to rescue by hand. Idempotent:
+  -- 'responded' never matches a real stage id the wizard generates.
+  IF to_regclass('companies') IS NOT NULL AND to_regclass('stages') IS NOT NULL THEN
+    UPDATE companies c SET stage = v.replied_stage, updated_at = now()
+      FROM verticals v
+     WHERE v.id = c.vertical_id
+       AND c.stage = 'responded'
+       AND v.replied_stage <> ''
+       AND NOT EXISTS (SELECT 1 FROM stages s
+                        WHERE s.vertical_id = v.id AND s.id = 'responded');
+  END IF;
+END $$;
 
 -- Send-As is a Gmail-alias concept: on a custom mail host the account sends
 -- as itself. Clear any alias stored from before that rule existed, so what
@@ -532,24 +546,37 @@ END $$;
 -- company-page field. A person's profile is a data column, not the company
 -- chip; clearing these lets the chip mean what it says. Idempotent: cleared
 -- rows don't match again.
-UPDATE companies SET linkedin = ''
- WHERE linkedin LIKE '%linkedin.com/in/%';
+--
+-- Guarded the same way as the block above: `companies`, `emails` and
+-- `history` are all created later in this file, so none of them exist yet on
+-- a fresh database, and a database with no rows has nothing for either
+-- statement to do.
+DO $$
+BEGIN
+  IF to_regclass('companies') IS NOT NULL THEN
+    UPDATE companies SET linkedin = ''
+     WHERE linkedin LIKE '%linkedin.com/in/%';
+  END IF;
 
--- Duplicate leads from the era when re-importing a sheet could mint twins.
--- Imports upsert now, so the same company can't arrive twice again; this
--- clears the ones that already did. Per vertical, same name (case/space
--- insensitive): the OLDEST row stays, newer copies go — but only copies that
--- have no email thread and no history beyond their import stamp, so nothing
--- a person actually worked on is ever collapsed away. Idempotent.
-DELETE FROM companies c
- USING companies k
- WHERE c.vertical_id = k.vertical_id
-   AND lower(btrim(c.name)) = lower(btrim(k.name))
-   AND c.id > k.id
-   AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.company_id = c.id)
-   AND NOT EXISTS (SELECT 1 FROM history h
-                    WHERE h.company_id = c.id
-                      AND h.t NOT IN ('Imported from spreadsheet', 'Entered outreach'));
+  -- Duplicate leads from the era when re-importing a sheet could mint twins.
+  -- Imports upsert now, so the same company can't arrive twice again; this
+  -- clears the ones that already did. Per vertical, same name (case/space
+  -- insensitive): the OLDEST row stays, newer copies go — but only copies
+  -- that have no email thread and no history beyond their import stamp, so
+  -- nothing a person actually worked on is ever collapsed away. Idempotent.
+  IF to_regclass('companies') IS NOT NULL AND to_regclass('emails') IS NOT NULL
+     AND to_regclass('history') IS NOT NULL THEN
+    DELETE FROM companies c
+     USING companies k
+     WHERE c.vertical_id = k.vertical_id
+       AND lower(btrim(c.name)) = lower(btrim(k.name))
+       AND c.id > k.id
+       AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.company_id = c.id)
+       AND NOT EXISTS (SELECT 1 FROM history h
+                        WHERE h.company_id = c.id
+                          AND h.t NOT IN ('Imported from spreadsheet', 'Entered outreach'));
+  END IF;
+END $$;
 
 -- ===========================================================================
 -- CREATE — the pipeline

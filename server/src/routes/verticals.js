@@ -1,10 +1,13 @@
 import { Router } from "express";
-import { query, tx, allVerticals, verticalById, verticalAuth } from "../db.js";
+import {
+  query, tx, allVerticals, verticalById, verticalAuth,
+  sendingAccountsFor, sendingAccountById, sendingAccountAuth,
+} from "../db.js";
 import { DEFAULT_STAGES } from "../constants.js";
 import { requireOrg } from "../auth.js";
 import { validateColumns, mergeTags } from "../columns.js";
 import { seal, tidyAppPassword } from "../crypto.js";
-import { verify as smtpVerify, send as smtpSend, fromAddressFor } from "../mail/smtp.js";
+import { verify as smtpVerify, send as smtpSend, fromAddressFor, dnsHealthCheck } from "../mail/smtp.js";
 
 export const verticals = Router();
 
@@ -267,6 +270,229 @@ verticals.post("/:id/test", async (req, res, next) => {
     } catch (e) {
       res.status(400).json({ ok: false, error: e.message });
     }
+  } catch (e) { next(e); }
+});
+
+/* ---- sending accounts ----------------------------------------------------
+   A vertical's legacy smtp_* columns above are one mailbox. These routes let
+   it hold several — each its own login, alias, script override and daily
+   cap — so outbound volume spreads across more than one account instead of
+   exhausting one. A vertical with zero rows here is untouched: the send path
+   (routes/emails.js, mail/smtp.js) falls back to the columns above exactly as
+   it always has. --------------------------------------------------------- */
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALIAS_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+
+/* No Google call — see the column's own comment in schema.sql. This just
+   splits what was pasted (one per line, or comma-separated) into a clean,
+   deduplicated list of things that at least look like addresses. */
+const parseAliases = (raw) => {
+  const s = Array.isArray(raw) ? raw.join("\n") : String(raw ?? "");
+  return [...new Set(s.split(/[\n,]/).map((x) => x.trim().toLowerCase()).filter(Boolean))]
+    .filter((a) => ALIAS_RE.test(a)).slice(0, 20);
+};
+
+verticals.get("/:id/sending-accounts", async (req, res, next) => {
+  try {
+    const id = intId(req.params.id);
+    if (!id) return res.status(400).json({ error: "That isn't a vertical id." });
+    const v = await verticalById(id, req.orgId);
+    if (!v) return res.status(404).json({ error: "No such vertical." });
+    res.json({ accounts: await sendingAccountsFor(id) });
+  } catch (e) { next(e); }
+});
+
+verticals.post("/:id/sending-accounts", async (req, res, next) => {
+  try {
+    const id = intId(req.params.id);
+    if (!id) return res.status(400).json({ error: "That isn't a vertical id." });
+    const v = await verticalById(id, req.orgId);
+    if (!v) return res.status(404).json({ error: "No such vertical." });
+
+    const b = req.body || {};
+
+    const user = String(b.smtpUser ?? "").trim().toLowerCase();
+    if (user && !EMAIL_RE.test(user))
+      return res.status(400).json({ error: "That doesn't look like an email address." });
+    const host = String(b.smtpHost ?? "").trim().toLowerCase();
+    if (host && !HOST_RE.test(host))
+      return res.status(400).json({ error: "That SMTP host doesn't look like a host name (e.g. smtp.stackmail.com)." });
+    const port = Number(b.smtpPort) || 0;
+    if (port && (!Number.isInteger(port) || port < 1 || port > 65535))
+      return res.status(400).json({ error: "That SMTP port isn't a port number." });
+
+    const gmailish = !host || /gmail\.com$/.test(host);
+    const pw = String(b.smtpPassword ?? "");
+    const secret = pw ? seal(gmailish ? tidyAppPassword(pw) : pw) : "";
+
+    const aliases = parseAliases(b.aliases);
+    const activeAlias = String(b.activeAlias ?? "").trim().toLowerCase();
+    if (activeAlias && !aliases.includes(activeAlias))
+      return res.status(400).json({ error: "Pick the active alias from the ones just added." });
+
+    const subject = String(b.subject ?? "").trim().slice(0, 500);
+    const script = String(b.body ?? "");
+    if (script.length > MAX_SCRIPT)
+      return res.status(400).json({ error: "That script is too big — likely a pasted image over ~1MB. Use a smaller image." });
+
+    const dailyLimit = Number(b.dailyLimit) || 0;
+    if (dailyLimit < 0) return res.status(400).json({ error: "Daily limit can't be negative." });
+
+    const { rows: [{ nextPos }] } = await query(
+      `SELECT COALESCE(max(position) + 1, 0) AS "nextPos" FROM sending_accounts WHERE vertical_id = $1`,
+      [id]);
+
+    const { rows } = await query(
+      `INSERT INTO sending_accounts
+         (vertical_id, label, smtp_user, smtp_secret, smtp_from, smtp_host, smtp_port,
+          aliases, active_alias, subject, body, daily_limit, enabled, position)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+       RETURNING id`,
+      [id, String(b.label ?? "").trim().slice(0, 60) || `Account ${nextPos + 1}`,
+       user, secret, String(b.smtpFrom ?? "").trim().slice(0, 100), host, port,
+       JSON.stringify(aliases), activeAlias, subject, script, dailyLimit,
+       b.enabled !== false, nextPos]);
+
+    res.status(201).json({ created: rows[0].id, accounts: await sendingAccountsFor(id) });
+  } catch (e) { next(e); }
+});
+
+verticals.patch("/:id/sending-accounts/:said", async (req, res, next) => {
+  try {
+    const id = intId(req.params.id);
+    const said = intId(req.params.said);
+    if (!id || !said) return res.status(400).json({ error: "That isn't a valid id." });
+    const v = await verticalById(id, req.orgId);
+    if (!v) return res.status(404).json({ error: "No such vertical." });
+    const existing = await sendingAccountById(said, id, req.orgId);
+    if (!existing) return res.status(404).json({ error: "No such sending account." });
+
+    const b = req.body || {};
+    const sets = [], vals = [];
+    const set = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
+
+    if (b.label !== undefined) set("label", String(b.label).trim().slice(0, 60));
+    if (b.smtpUser !== undefined) {
+      const user = String(b.smtpUser).trim().toLowerCase();
+      if (user && !EMAIL_RE.test(user))
+        return res.status(400).json({ error: "That doesn't look like an email address." });
+      set("smtp_user", user);
+      if (!user) set("smtp_secret", "");
+    }
+    if (b.smtpHost !== undefined) {
+      const host = String(b.smtpHost).trim().toLowerCase();
+      if (host && !HOST_RE.test(host))
+        return res.status(400).json({ error: "That SMTP host doesn't look like a host name (e.g. smtp.stackmail.com)." });
+      set("smtp_host", host);
+    }
+    if (b.smtpPort !== undefined) {
+      const port = Number(b.smtpPort) || 0;
+      if (port && (!Number.isInteger(port) || port < 1 || port > 65535))
+        return res.status(400).json({ error: "That SMTP port isn't a port number." });
+      set("smtp_port", port);
+    }
+    if (b.smtpPassword !== undefined && String(b.smtpPassword) !== "") {
+      const host = b.smtpHost !== undefined ? String(b.smtpHost).trim().toLowerCase() : existing.smtpHost;
+      const gmailish = !host || /gmail\.com$/.test(host);
+      const pw = gmailish ? tidyAppPassword(b.smtpPassword) : String(b.smtpPassword);
+      if (pw) set("smtp_secret", seal(pw));
+    }
+    if (b.smtpFrom !== undefined) set("smtp_from", String(b.smtpFrom).trim().slice(0, 100));
+
+    if (b.aliases !== undefined) set("aliases", JSON.stringify(parseAliases(b.aliases)));
+    if (b.activeAlias !== undefined) {
+      const activeAlias = String(b.activeAlias).trim().toLowerCase();
+      const known = b.aliases !== undefined ? parseAliases(b.aliases) : existing.aliases;
+      if (activeAlias && !known.includes(activeAlias))
+        return res.status(400).json({ error: "Pick the active alias from the ones added." });
+      set("active_alias", activeAlias);
+    }
+
+    if (b.subject !== undefined) set("subject", String(b.subject).trim().slice(0, 500));
+    if (b.body !== undefined) {
+      const script = String(b.body ?? "");
+      if (script.length > MAX_SCRIPT)
+        return res.status(400).json({ error: "That script is too big — likely a pasted image over ~1MB." });
+      set("body", script);
+    }
+    if (b.dailyLimit !== undefined) {
+      const n = Number(b.dailyLimit) || 0;
+      if (n < 0) return res.status(400).json({ error: "Daily limit can't be negative." });
+      set("daily_limit", n);
+    }
+    if (b.enabled !== undefined) set("enabled", !!b.enabled);
+    if (b.position !== undefined) set("position", Number(b.position) || 0);
+
+    if (!sets.length) return res.status(400).json({ error: "Nothing to change." });
+
+    vals.push(said, id);
+    const { rowCount } = await query(
+      `UPDATE sending_accounts SET ${sets.join(", ")}
+        WHERE id = $${vals.length - 1} AND vertical_id = $${vals.length}`, vals);
+    if (!rowCount) return res.status(404).json({ error: "No such sending account." });
+
+    res.json({ accounts: await sendingAccountsFor(id) });
+  } catch (e) { next(e); }
+});
+
+verticals.delete("/:id/sending-accounts/:said", async (req, res, next) => {
+  try {
+    const id = intId(req.params.id);
+    const said = intId(req.params.said);
+    if (!id || !said) return res.status(400).json({ error: "That isn't a valid id." });
+    const v = await verticalById(id, req.orgId);
+    if (!v) return res.status(404).json({ error: "No such vertical." });
+    const { rowCount } = await query(
+      `DELETE FROM sending_accounts WHERE id = $1 AND vertical_id = $2`, [said, id]);
+    if (!rowCount) return res.status(404).json({ error: "No such sending account." });
+    res.json({ deleted: said, accounts: await sendingAccountsFor(id) });
+  } catch (e) { next(e); }
+});
+
+/* Same two-level test as the legacy /:id/test, scoped to one account. */
+verticals.post("/:id/sending-accounts/:said/test", async (req, res, next) => {
+  try {
+    const id = intId(req.params.id);
+    const said = intId(req.params.said);
+    if (!id || !said) return res.status(400).json({ error: "That isn't a valid id." });
+    const acct = await sendingAccountAuth(said, req.orgId);
+    if (!acct || acct.verticalId !== id) return res.status(404).json({ error: "No such sending account." });
+
+    const to = String(req.body?.to ?? "").trim();
+    try {
+      const from = fromAddressFor(acct);
+      if (!to) {
+        await smtpVerify(acct);
+        return res.json({ ok: true, did: "login", user: acct.smtpUser });
+      }
+      await smtpSend(acct, {
+        to,
+        subject: `CRM test — ${acct.label || "sending account"} works`,
+        text: `This is the test message from your CRM's sending-account settings. Sending works.\n\nFrom address in use: ${from}`,
+      });
+      res.json({ ok: true, did: "sent", to, from });
+    } catch (e) {
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  } catch (e) { next(e); }
+});
+
+/* SPF/DKIM/DMARC for whatever domain this account actually sends as — the
+   active alias if it has one, else the authenticating address itself. A
+   plain @gmail.com address short-circuits inside dnsHealthCheck: there is no
+   tenant-controlled DNS to check there. */
+verticals.get("/:id/sending-accounts/:said/dns-check", async (req, res, next) => {
+  try {
+    const id = intId(req.params.id);
+    const said = intId(req.params.said);
+    if (!id || !said) return res.status(400).json({ error: "That isn't a valid id." });
+    const acct = await sendingAccountById(said, id, req.orgId);
+    if (!acct) return res.status(404).json({ error: "No such sending account." });
+    const identity = acct.activeAlias || acct.smtpUser || "";
+    const selector = String(req.query?.selector ?? "").trim().toLowerCase() || undefined;
+    res.json(await dnsHealthCheck(identity, selector));
   } catch (e) { next(e); }
 });
 

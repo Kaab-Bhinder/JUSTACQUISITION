@@ -132,7 +132,14 @@ const VERTICAL_LIST = `
          v.smtp_host AS "smtpHost", v.smtp_port AS "smtpPort",
          v.replied_stage AS "repliedStage",
          v.followups,
-         (v.smtp_secret <> '') AS "smtpConfigured",
+         -- True on the legacy single account OR any usable row in
+         -- sending_accounts — a vertical that only ever used "Add a sending
+         -- account" and never touched these columns is still "configured".
+         (v.smtp_secret <> '' OR EXISTS (
+           SELECT 1 FROM sending_accounts sa
+            WHERE sa.vertical_id = v.id AND sa.enabled
+              AND sa.smtp_user <> '' AND sa.smtp_secret <> ''
+         )) AS "smtpConfigured",
          v.setup_done AS "setupDone",
          v.position, v.created_at AS "createdAt",
          (SELECT count(*)::int FROM companies c WHERE c.vertical_id = v.id) AS companies,
@@ -166,6 +173,83 @@ export async function verticalAuth(id, orgId, client = pool) {
             smtp_secret AS "smtpSecret", columns, subject, body
        FROM verticals WHERE id = $1 AND org_id = $2`, [id, orgId]);
   return rows[0] || null;
+}
+
+/* ----------------------------------------------------------------------
+   Sending accounts
+
+   Same redaction contract as verticals above: the list/read shape carries
+   `smtpConfigured` instead of the sealed secret, and only the two functions
+   below that the send path actually calls select it.
+---------------------------------------------------------------------- */
+
+const SENDING_ACCOUNT_LIST = `
+  SELECT sa.id, sa.vertical_id AS "verticalId", sa.label,
+         sa.smtp_user AS "smtpUser", sa.smtp_from AS "smtpFrom",
+         sa.smtp_host AS "smtpHost", sa.smtp_port AS "smtpPort",
+         sa.aliases, sa.active_alias AS "activeAlias",
+         sa.subject, sa.body,
+         sa.daily_limit AS "dailyLimit", sa.enabled, sa.position,
+         (sa.smtp_secret <> '') AS "smtpConfigured",
+         sa.created_at AS "createdAt",
+         (SELECT count(*)::int FROM emails e
+           WHERE e.sending_account_id = sa.id AND e.direction = 'out'
+             AND e.at = CURRENT_DATE) AS "sentToday"
+    FROM sending_accounts sa`;
+
+export async function sendingAccountsFor(verticalId, client = pool) {
+  const { rows } = await client.query(
+    `${SENDING_ACCOUNT_LIST} WHERE sa.vertical_id = $1 ORDER BY sa.position, sa.id`,
+    [verticalId]);
+  return rows;
+}
+
+/* Scoped through the vertical's org so a crafted id can't reach another
+   tenant's account, the same guard verticalById applies. */
+export async function sendingAccountById(id, verticalId, orgId, client = pool) {
+  const { rows } = await client.query(
+    `${SENDING_ACCOUNT_LIST}
+       JOIN verticals v ON v.id = sa.vertical_id
+      WHERE sa.id = $1 AND sa.vertical_id = $2 AND v.org_id = $3`,
+    [id, verticalId, orgId]);
+  return rows[0] || null;
+}
+
+/* The one read that includes the sealed credential, for the test button and
+   the send path. */
+export async function sendingAccountAuth(id, orgId, client = pool) {
+  const { rows } = await client.query(
+    `SELECT sa.id, sa.vertical_id AS "verticalId", sa.label,
+            sa.smtp_user AS "smtpUser", sa.smtp_from AS "smtpFrom",
+            sa.smtp_host AS "smtpHost", sa.smtp_port AS "smtpPort",
+            sa.active_alias AS "smtpSendAs",
+            sa.smtp_secret AS "smtpSecret",
+            sa.subject, sa.body
+       FROM sending_accounts sa JOIN verticals v ON v.id = sa.vertical_id
+      WHERE sa.id = $1 AND v.org_id = $2`,
+    [id, orgId]);
+  return rows[0] || null;
+}
+
+/* Every enabled account on a vertical, sealed credential included, ordered
+   for round robin and carrying today's count so the picker in mail/smtp.js
+   never has to issue a second query per account. */
+export async function enabledSendingAccountsForSend(verticalId, client = pool) {
+  const { rows } = await client.query(
+    `SELECT sa.id, sa.label,
+            sa.smtp_user AS "smtpUser", sa.smtp_from AS "smtpFrom",
+            sa.smtp_host AS "smtpHost", sa.smtp_port AS "smtpPort",
+            sa.active_alias AS "smtpSendAs",
+            sa.smtp_secret AS "smtpSecret",
+            sa.subject, sa.body, sa.daily_limit AS "dailyLimit",
+            (SELECT count(*)::int FROM emails e
+              WHERE e.sending_account_id = sa.id AND e.direction = 'out'
+                AND e.at = CURRENT_DATE) AS "sentToday"
+       FROM sending_accounts sa
+      WHERE sa.vertical_id = $1 AND sa.enabled AND sa.smtp_user <> ''
+      ORDER BY sa.position, sa.id`,
+    [verticalId]);
+  return rows;
 }
 
 export const addHistory = (client, companyId, text, on) =>

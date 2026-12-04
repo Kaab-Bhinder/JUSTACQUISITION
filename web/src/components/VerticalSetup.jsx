@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import {
   AlertTriangle, ArrowLeft, ArrowUp, ArrowDown, AtSign, Check, ChevronRight,
   Columns3, KeyRound, Link2, ListOrdered, Mail as MailIcon, Plus, ScrollText,
-  Send, Trash2, X,
+  ShieldCheck, Trash2, X,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { S } from "../theme.js";
@@ -12,6 +12,7 @@ import {
 import { parseSheet } from "../domain/importSheet.js";
 import { Field } from "./ui.jsx";
 import { RichText } from "./RichText.jsx";
+import { SendingAccountsPanel, DeliverabilityPanel } from "./SendingAccounts.jsx";
 
 /* ----------------------------------------------------------------------
    Vertical setup
@@ -42,6 +43,7 @@ const TABS = [
   { id: "pipeline", label: "Pipeline", icon: ListOrdered },
   { id: "script",  label: "Email script",  icon: ScrollText },
   { id: "sending", label: "Sending account", icon: KeyRound },
+  { id: "deliver", label: "Deliverability", icon: ShieldCheck },
 ];
 
 const ROLE_TINT = {
@@ -130,7 +132,7 @@ function guessLink(cols, i) {
 }
 
 export function VerticalSetup({
-  vertical, firstRun, stages, onSave, onSaveStages, onTest, onVerify, onClose, onDelete,
+  vertical, firstRun, stages, onSave, onSaveStages, onClose, onDelete,
 }) {
   const [tab, setTab] = useState("columns");
   const [err, setErr] = useState("");
@@ -188,19 +190,17 @@ export function VerticalSetup({
     { ...blankFu, ...(vertical.followups?.[1] || {}) },
   ]);
   const setFu = (i, patch) => setFus(list => list.map((f, j) => (j === i ? { ...f, ...patch } : f)));
-
-  /* ---- sending ---- */
-  const [smtpUser, setSmtpUser] = useState(vertical.smtpUser || "");
-  const [smtpPassword, setSmtpPassword] = useState("");
-  const [smtpFrom, setSmtpFrom] = useState(vertical.smtpFrom || "");
-  const [smtpSendAs, setSmtpSendAs] = useState(vertical.smtpSendAs || "");
-  const [smtpHost, setSmtpHost] = useState(vertical.smtpHost || "");
-  const [smtpPort, setSmtpPort] = useState(vertical.smtpPort || "");
-  const [testTo, setTestTo] = useState("");
-  const [testState, setTestState] = useState(null);   // {ok, text}
-  /* The From section appears once the credentials have proven themselves —
-     either verified this minute, or saved and working from before. */
-  const [verified, setVerified] = useState(!!vertical.smtpConfigured);
+  const fuEditorApis = useRef([]);
+  const fuRefAt = (i) => ({
+    get current() { return fuEditorApis.current[i]; },
+    set current(v) { fuEditorApis.current[i] = v; },
+  });
+  const insertFuTag = (i, tag) => {
+    const token = `{{${tag}}}`;
+    const api = fuEditorApis.current[i];
+    if (api) api.insertText(token);
+    else setFu(i, { body: (fus[i]?.body || "") + token });
+  };
 
   const setCol = (i, patch) => setCols(cs => cs.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const removeCol = (i) => setCols(cs => cs.filter((_, j) => j !== i));
@@ -285,74 +285,6 @@ export function VerticalSetup({
     finally { setBusy(false); }
   };
 
-  const saveSending = async (fields) => {
-    setErr("");
-    setBusy(true);
-    try {
-      await onSave(fields);
-      if (fields.smtpPassword) setSmtpPassword("");
-      noteSaved();
-      return true;
-    } catch (e) { setErr(e.message); return false; }
-    finally { setBusy(false); }
-  };
-
-  /* Step one: prove the AUTHENTICATION account — the Gmail address and its
-     app password. Saves, then logs in without sending anything. The From
-     section only appears past this gate. */
-  const verifyAuth = async () => {
-    setTestState(null);
-    if (!(await saveSending({
-      smtpUser,
-      smtpHost: smtpHost.trim(),
-      smtpPort: Number(smtpPort) || 0,
-      ...(smtpPassword ? { smtpPassword } : {}),
-    }))) return;
-    setBusy(true);
-    try {
-      const r = await onVerify();
-      if (r.ok) {
-        setVerified(true);
-        setTestState({ ok: true, text: "✓ Gmail authentication verified — set the From address below." });
-      } else {
-        setVerified(false);
-        setTestState({ ok: false, text: r.error });
-      }
-    } catch (e) {
-      setVerified(false);
-      setTestState({ ok: false, text: e.message });
-    } finally { setBusy(false); }
-  };
-
-  /* Step two: the identity recipients see. Saves the Send-As address and the
-     From name, then delivers a real test — from that address — to the
-     account's own inbox: "Gmail accepted the alias" is only proven by a
-     message that arrives wearing it. */
-  const saveFromAndTest = async () => {
-    setTestState(null);
-    const customHost = !!smtpHost.trim() && !/gmail\.com$/i.test(smtpHost);
-    const sendAs = customHost ? "" : smtpSendAs.trim().toLowerCase();
-    if (sendAs && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(sendAs)) {
-      setErr("That From address doesn't look like an email address.");
-      return;
-    }
-    const dest = testTo.trim().toLowerCase() || smtpUser;
-    if (dest && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(dest)) {
-      setErr("That test address doesn't look like an email address.");
-      return;
-    }
-    if (!(await saveSending({ smtpFrom, smtpSendAs: sendAs }))) return;
-    setBusy(true);
-    try {
-      const r = await onTest(dest);
-      setTestState(r.ok
-        ? { ok: true, text: `Test email sent from ${r.from || smtpUser} to ${r.to}. Open that inbox and check the From line.` }
-        : { ok: false, text: r.error });
-    } catch (e) {
-      setTestState({ ok: false, text: e.message });
-    } finally { setBusy(false); }
-  };
-
   const submit = async () => {
     if (firstRun) {
       if (tab === "columns") { if (await saveColumns()) setTab("pipeline"); return; }
@@ -362,7 +294,8 @@ export function VerticalSetup({
     if (tab === "columns") await saveColumns();
     else if (tab === "pipeline") await savePipeline(false);
     else if (tab === "script") await saveScript();
-    else await saveSending();
+    /* "sending" and "deliver" save themselves — each account card has its
+       own Save button, since there can be any number of them. */
   };
 
 
@@ -416,7 +349,8 @@ export function VerticalSetup({
             {tab === "columns" && "What's the format of this vertical's Excel sheet?"}
             {tab === "pipeline" && "This vertical's pipeline"}
             {tab === "script" && "The outreach script"}
-            {tab === "sending" && "Which account does the outreach go from?"}
+            {tab === "sending" && "Which accounts does the outreach go from?"}
+            {tab === "deliver" && "Is this mail landing in spam?"}
           </h2>
           <p style={S.modalSub}>
             {tab === "columns" &&
@@ -431,7 +365,9 @@ export function VerticalSetup({
             {tab === "script" &&
               "Written once, personalised per message when it goes out. Any column is a tag — {first_name}, {company}, or whatever you named yours."}
             {tab === "sending" &&
-              "A Gmail address and its 16-digit app password (Google Account → Security → 2-Step Verification → App passwords) — not the normal account password. Stored encrypted, never shown again."}
+              "A Gmail address and its 16-digit app password (Google Account → Security → 2-Step Verification → App passwords) — not the normal account password. Stored encrypted, never shown again. Add more than one and leads round robin across them."}
+            {tab === "deliver" &&
+              "SPF, DKIM and DMARC for each account's sending domain — the DNS records receiving mailboxes actually check before deciding inbox vs. spam."}
           </p>
           <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
             {visibleTabs.map((t, i) => {
@@ -672,153 +608,65 @@ export function VerticalSetup({
                   follow-up, threaded into the first email's conversation.
                   Leave the subject empty and it sends as "Re: <the first
                   subject>", the classic follow-up look. */}
-              {fus.map((f, i) => (
-                <div key={i} style={{ marginTop: 26, paddingTop: 18,
-                  borderTop: "1px solid var(--line)" }}>
-                  <div style={S.sectionTitle}>Follow-up {i + 1}</div>
-                  <Field label="Sent to leads sitting in stage">
-                    <select style={S.input} value={f.stage}
-                      onChange={e => setFu(i, { stage: e.target.value })}>
-                      <option value="">— not linked — this follow-up is off</option>
-                      {pipe.map(st => (
-                        <option key={st.id} value={st.id}
-                          disabled={fus.some((o, j) => j !== i && o.stage === st.id)}>
-                          {st.label}
-                        </option>
-                      ))}
-                    </select>
-                    <div style={S.auHint}>
-                      Move a lead into this stage (or let bulk advance it) and its
-                      Send buttons switch to this script automatically.
+              <div style={{ ...S.sectionTitle, marginTop: 28 }}>Follow-ups</div>
+              {fus.map((f, i) => {
+                const active = !!f.stage;
+                const stageLabel = pipe.find(st => st.id === f.stage)?.label;
+                return (
+                  <div key={i} style={{ ...S.contactCard, marginBottom: 14,
+                    opacity: active ? 1 : 0.75 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>Follow-up {i + 1}</span>
+                      <span style={{ ...S.chip, ...(active ? S.chipOn : {}),
+                        display: "inline-flex", fontSize: 10.5, padding: "3px 9px", cursor: "default" }}>
+                        {active ? `active — ${stageLabel || f.stage}` : "off"}
+                      </span>
                     </div>
-                  </Field>
-                  <Field label="Subject (empty = replies as “Re: the first email” — same thread)">
-                    <input style={S.input} value={f.subject}
-                      placeholder="Re: (threads under the first email)"
-                      onChange={e => setFu(i, { subject: e.target.value })} />
-                  </Field>
-                  <Field label="Body">
-                    <RichText value={f.body} onChange={v => setFu(i, { body: v })}
-                      minHeight={160}
-                      placeholder={"Hi {first_name},\n\nFloating this back to the top of your inbox…"} />
-                  </Field>
-                </div>
-              ))}
+                    <Field label="Sent to leads sitting in stage">
+                      <select style={S.input} value={f.stage}
+                        onChange={e => setFu(i, { stage: e.target.value })}>
+                        <option value="">— not linked — this follow-up is off</option>
+                        {pipe.map(st => (
+                          <option key={st.id} value={st.id}
+                            disabled={fus.some((o, j) => j !== i && o.stage === st.id)}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                      <div style={S.auHint}>
+                        Move a lead into this stage (or let bulk advance it) and its
+                        Send buttons switch to this script automatically.
+                      </div>
+                    </Field>
+                    <Field label="Subject (empty = replies as “Re: the first email” — same thread)">
+                      <input style={S.input} value={f.subject}
+                        placeholder="Re: (threads under the first email)"
+                        onChange={e => setFu(i, { subject: e.target.value })} />
+                    </Field>
+                    <Field label="Body">
+                      <RichText value={f.body} onChange={v => setFu(i, { body: v })}
+                        editorRef={fuRefAt(i)}
+                        minHeight={160}
+                        placeholder={"Hi {first_name},\n\nFloating this back to the top of your inbox…"} />
+                    </Field>
+                    <div style={S.tagHint}>Insert a field</div>
+                    <div style={S.tags}>
+                      {tags.map(t => (
+                        <button key={t} className="tag-chip" style={S.tagChip} onClick={() => insertFuTag(i, t)}>
+                          {`{${t}}`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </>
           )}
 
           {/* ---- sending ---- */}
           {tab === "sending" && (
             <>
-              {/* -- step one: the account that AUTHENTICATES ------------- */}
-              <div style={S.sectionTitle}>Authentication</div>
-              <Field label="Email address the account signs in with">
-                <input style={S.input} value={smtpUser} type="email"
-                  placeholder="youraccount@gmail.com, or wahaj@yourdomain.com"
-                  onChange={e => setSmtpUser(e.target.value)} />
-              </Field>
-              <Field label={/gmail\.com$/i.test(smtpHost) || !smtpHost.trim()
-                ? "App password (16 characters)" : "Mailbox password"}>
-                <input style={S.input} value={smtpPassword} type="password"
-                  placeholder={vertical.smtpConfigured
-                    ? "••••••••  (saved — type to replace)"
-                    : !smtpHost.trim()
-                      ? "the 16-character app password — spaces don't matter"
-                      : "the mailbox password on that server"}
-                  onChange={e => setSmtpPassword(e.target.value)} />
-              </Field>
-
-              {/* Which server. Empty = Gmail. A domain mailbox names its own
-                  host and the From domain then matches the sender — which is
-                  what removes Gmail's "via" tag at the receiving end. */}
-              <div style={{ display: "flex", gap: 10 }}>
-                <div style={{ flex: 2 }}>
-                  <Field label="SMTP server (optional)">
-                    <input style={S.input} value={smtpHost}
-                      placeholder="empty = smtp.gmail.com · e.g. smtp.stackmail.com"
-                      onChange={e => setSmtpHost(e.target.value)} />
-                  </Field>
-                </div>
-                <div style={{ flex: 1 }}>
-                  <Field label="Port">
-                    <input style={S.input} value={smtpPort} type="number"
-                      placeholder="465"
-                      onChange={e => setSmtpPort(e.target.value)} />
-                  </Field>
-                </div>
-              </div>
-              <button className="btn-fill" style={{ ...S.btnFill, padding: "10px 16px" }}
-                disabled={busy || !smtpUser || (!smtpPassword && !vertical.smtpConfigured)}
-                onClick={verifyAuth}>
-                <KeyRound size={13} /> {busy ? "Verifying…" : "Verify connection"}
-              </button>
-
-              {testState && (
-                <div style={{ ...(testState.ok ? S.infoBox : S.errBox), marginTop: 12 }}>
-                  {testState.ok ? <Check size={14} /> : <AlertTriangle size={15} />}
-                  <span>{testState.text}</span>
-                </div>
-              )}
-
-              {/* -- step two: the identity recipients SEE ----------------
-                  Only past a working login. The Send-As address is a Gmail
-                  "Send mail as" alias of the account above — an identity,
-                  not an account: it has no password and is never asked for
-                  one. Empty sends as the account itself, exactly as before. */}
-              {verified && (
-                <>
-                  <div style={{ ...S.sectionTitle, marginTop: 22 }}>From — what recipients see</div>
-                  {/* Send-As is a Gmail-alias concept; on a custom host the
-                      account IS the identity, so the field doesn't exist and
-                      no mismatched From can even be configured. */}
-                  {smtpHost.trim() && !/gmail\.com$/i.test(smtpHost) ? (
-                    <div style={{ ...S.infoBox, marginBottom: 14 }}>
-                      <Check size={14} />
-                      <span>Mail goes out as <strong>{smtpUser || "the account above"}</strong> —
-                        on its own mail server, the account is the From address.
-                        Only the name below is adjustable.</span>
-                    </div>
-                  ) : (
-                  <Field label="From / Send-As email (optional)">
-                    <input style={S.input} value={smtpSendAs} type="email"
-                      placeholder={`leave empty to send as ${smtpUser || "the account above"}`}
-                      onChange={e => setSmtpSendAs(e.target.value)} />
-                    <div style={S.auHint}>
-                      Must be a verified alias of the account above — Gmail →
-                      Settings → Accounts → “Send mail as”. Gmail rejects
-                      anything unverified by sending as the account instead.
-                    </div>
-                  </Field>
-                  )}
-                  <Field label="From name">
-                    <input style={S.input} value={smtpFrom}
-                      placeholder="e.g. Wahaj Shah"
-                      onChange={e => setSmtpFrom(e.target.value)} />
-                  </Field>
-                  <Field label="Send the test to">
-                    <input style={S.input} value={testTo} type="email"
-                      placeholder={smtpUser || "any inbox you can open"}
-                      onChange={e => setTestTo(e.target.value)} />
-                    <div style={S.auHint}>
-                      Any inbox you can open — checking the From line from a
-                      different account is the honest test.
-                    </div>
-                  </Field>
-                  <button className="btn-fill" style={{ ...S.btnFill, padding: "10px 16px" }}
-                    disabled={busy}
-                    onClick={saveFromAndTest}>
-                    <Send size={13} /> {busy ? "Sending…" : `Save & send a test to ${testTo.trim() || smtpUser || "yourself"}`}
-                  </button>
-                </>
-              )}
-
-              <div style={{ ...S.infoBox, marginTop: 16 }}>
-                <MailIcon size={14} />
-                <span>
-                  Generate emails works without this — you can review every
-                  personalised message first. Only pressing Send needs the account.
-                </span>
-              </div>
+              <SendingAccountsPanel verticalId={vertical.id} />
 
               {onDelete && (
                 <div style={{ marginTop: 26, paddingTop: 16, borderTop: "1px solid var(--line)" }}>
@@ -829,6 +677,9 @@ export function VerticalSetup({
               )}
             </>
           )}
+
+          {/* ---- deliverability ---- */}
+          {tab === "deliver" && <DeliverabilityPanel verticalId={vertical.id} />}
         </div>
 
         <div style={S.modalFoot}>
@@ -860,13 +711,17 @@ export function VerticalSetup({
           {!firstRun && (
             <button className="btn-ghost" style={S.btnGhost} onClick={onClose}>Close</button>
           )}
-          <button className="btn-fill" style={S.btnFill} disabled={busy} onClick={submit}>
-            {firstRun
-              ? tab === "columns"
-                ? <>Save format &amp; set the pipeline <ChevronRight size={15} /></>
-                : <><Check size={15} /> Save &amp; open the board</>
-              : "Save"}
-          </button>
+          {/* Sending accounts and deliverability save/act per card — there's
+              nothing at the modal level to save on those two tabs. */}
+          {(firstRun || (tab !== "sending" && tab !== "deliver")) && (
+            <button className="btn-fill" style={S.btnFill} disabled={busy} onClick={submit}>
+              {firstRun
+                ? tab === "columns"
+                  ? <>Save format &amp; set the pipeline <ChevronRight size={15} /></>
+                  : <><Check size={15} /> Save &amp; open the board</>
+                : "Save"}
+            </button>
+          )}
         </div>
       </div>
     </>

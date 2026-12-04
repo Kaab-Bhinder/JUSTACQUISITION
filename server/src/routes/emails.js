@@ -1,9 +1,9 @@
 import { Router } from "express";
-import { query, tx, companiesByIds, verticalAuth, addHistory } from "../db.js";
+import { query, tx, companiesByIds, verticalAuth, addHistory, enabledSendingAccountsForSend } from "../db.js";
 import { fillMerge, recipientsFor } from "../columns.js";
 import { fileInbound } from "../inbound.js";
 import { requireOrg, requireVertical } from "../auth.js";
-import { send as smtpSend, fromAddressFor } from "../mail/smtp.js";
+import { send as smtpSend, fromAddressFor, roundRobinPicker } from "../mail/smtp.js";
 import { findSentToMany } from "../mail/imap.js";
 import { open as openSecret } from "../crypto.js";
 
@@ -78,8 +78,16 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
 
     /* The auth-bearing read: includes the sealed credential smtp.js opens. */
     const v = await verticalAuth(req.verticalId, req.orgId);
-    if (!v?.smtpUser)
+    /* Accounts carry their own sealed credential too — a vertical that only
+       ever used "Add a sending account" and never touched the legacy single
+       fields has nothing on `v` itself, which is why this isn't v.smtpUser alone. */
+    const accounts = await enabledSendingAccountsForSend(req.verticalId);
+    if (!v?.smtpUser && !accounts.length)
       return res.status(409).json({ error: "This vertical has no sending account yet. Add one in its settings." });
+    /* Round robin only kicks in once a vertical actually has accounts rows;
+       pick stays null for the legacy single-account path below, which then
+       behaves exactly as it always has. */
+    const pick = accounts.length ? roundRobinPicker(accounts) : null;
 
     const targets = (await companiesByIds(want, req.orgId))
       .filter(c => c.verticalId === req.verticalId);
@@ -103,8 +111,29 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
         continue;
       }
       for (const r of recipients) {
+        /* One pick per recipient, not per company: a row with three filled
+           email columns is three messages, and each is free to land on a
+           different account. pick() returns null once every account on the
+           vertical is at its daily_limit for today. */
+        let acct = null;
+        if (pick) {
+          acct = pick();
+          if (!acct) {
+            failed.push({ id: c.id, name: c.name, to: r.email,
+              why: "All sending accounts for this vertical have hit today's sending limit." });
+            continue;
+          }
+        }
+        /* An account's own script only overrides the first touch — a
+           follow-up's subject/body already come from the vertical's
+           followups list and that derivation (Re:, quoting) stays
+           account-agnostic. Blank on the account means "use the vertical's". */
+        const isFirstTouch = !kind || kind === "script";
+        const useBody = (isFirstTouch && acct?.body) ? acct.body : body;
+        const useSubject = (isFirstTouch && acct?.subject) ? acct.subject : subject;
+
         const ctx = { columns: v.columns, data: c.data, vertical: v, org, recipient: r };
-        const filled = fillMerge(body, ctx);
+        const filled = fillMerge(useBody, ctx);
         const isHtml = looksHtml(filled);
 
         /* Threading is follow-up logic, deliberately separate from a plain
@@ -133,7 +162,7 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
               .map(m => m.messageId);
           }
         }
-        let subj = fillMerge(subject, ctx).trim();
+        let subj = fillMerge(useSubject, ctx).trim();
         if (isFu && !subj && prev)
           subj = /^re:/i.test(prev.subject) ? prev.subject : `Re: ${prev.subject}`;
         /* A follow-up with no thread at all still goes out — it becomes the
@@ -191,13 +220,16 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
           firstContactFu: isFu && !prev,
         };
         try {
-          const info = await smtpSend(v, draft);
-          sent.push({ company: c, ...draft, body: finalHtml || finalText, messageId: info?.messageId || null });
+          const info = await smtpSend(acct || v, draft);
+          sent.push({ company: c, ...draft, body: finalHtml || finalText,
+            messageId: info?.messageId || null, sendingAccountId: acct?.id || null });
         } catch (e) {
           failed.push({ id: c.id, name: c.name, to: r.email, why: e.message });
-          /* An auth failure will fail every remaining message the same way;
-             one report reads better than the same sentence forty times. */
-          if (/refused that sign-in|app password/i.test(e.message)) { dead = true; break; }
+          /* In single-account mode an auth failure will fail every remaining
+             message the same way, so stop rather than repeat it forty times.
+             In multi-account mode a different pick may still work, so only
+             the legacy path (acct === null) short-circuits the whole batch. */
+          if (!acct && /refused that sign-in|app password/i.test(e.message)) { dead = true; break; }
         }
       }
     }
@@ -221,11 +253,11 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
         /* The body recorded is the body sent — HTML when the script was
            HTML — so the thread shows the styled message, images included. */
         await client.query(
-          `INSERT INTO emails (company_id, direction, at, addr, subject, body, read, message_id, kind, thread_id)
-           VALUES ($1,'out',CURRENT_DATE,$2,$3,$4,true,$5,$6,$7)
+          `INSERT INTO emails (company_id, direction, at, addr, subject, body, read, message_id, kind, thread_id, sending_account_id)
+           VALUES ($1,'out',CURRENT_DATE,$2,$3,$4,true,$5,$6,$7,$8)
            ON CONFLICT (message_id) DO NOTHING`,
           [d.company.id, d.to, d.subject, d.body, d.messageId, kind,
-           d.threadRoot || d.messageId]);
+           d.threadRoot || d.messageId, d.sendingAccountId || null]);
 
         const i = order.indexOf(d.company.stage);
         if (advance && i > -1 && i < order.length - 1 && !advanced.has(d.company.id)) {

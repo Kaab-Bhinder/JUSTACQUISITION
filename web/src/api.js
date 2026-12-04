@@ -132,6 +132,21 @@ export const testVerticalSmtp = (id, to) =>
   req("POST", `/verticals/${id}/test`, { to }, { org: true, vertical: false, timeoutMs: 60000 });
 export const deleteVertical = (id, confirm) => post(`/verticals/${id}/delete`, { confirm });
 
+/* ---- sending accounts ----
+   A vertical's legacy smtp_* fields above are one mailbox; these let it hold
+   several, each round robin picks between when there's more than one. */
+export const listSendingAccounts = (verticalId) => get(`/verticals/${verticalId}/sending-accounts`);
+export const createSendingAccount = (verticalId, data) =>
+  post(`/verticals/${verticalId}/sending-accounts`, data);
+export const updateSendingAccount = (verticalId, id, patch) =>
+  req("PATCH", `/verticals/${verticalId}/sending-accounts/${id}`, patch);
+export const deleteSendingAccount = (verticalId, id) =>
+  req("DELETE", `/verticals/${verticalId}/sending-accounts/${id}`);
+export const testSendingAccount = (verticalId, id, to) =>
+  req("POST", `/verticals/${verticalId}/sending-accounts/${id}/test`, { to }, { timeoutMs: 60000 });
+export const dnsCheckSendingAccount = (verticalId, id, selector) =>
+  get(`/verticals/${verticalId}/sending-accounts/${id}/dns-check${selector ? `?selector=${encodeURIComponent(selector)}` : ""}`);
+
 /* ---- the CRM itself ---------------------------------------------------
    Everything below works one vertical's board, named by the header pair. */
 const inVertical = { org: true, vertical: true };

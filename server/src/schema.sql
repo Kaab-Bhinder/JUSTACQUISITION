@@ -231,6 +231,58 @@ UPDATE companies c SET stage = v.replied_stage, updated_at = now()
 UPDATE verticals SET smtp_send_as = ''
  WHERE smtp_host <> '' AND smtp_host NOT LIKE '%gmail.com';
 
+-- ---------------------------------------------------------------------------
+-- Sending accounts — a vertical outreaching from more than one mailbox.
+--
+-- Added long after verticals shipped, once a tenant needed to split volume
+-- across two Gmail accounts rather than exhaust one account's daily limit.
+-- Additive, not a replacement: the legacy smtp_* columns on `verticals` stay
+-- exactly as they are, and a vertical with zero rows here keeps sending
+-- through them unchanged — see mail/smtp.js for where that fallback lives.
+-- Dropping those columns once every vertical has a row here would be a
+-- second migration for another day, not this one.
+CREATE TABLE IF NOT EXISTS sending_accounts (
+  id            SERIAL PRIMARY KEY,
+  vertical_id   INTEGER NOT NULL REFERENCES verticals(id) ON DELETE CASCADE,
+  label         TEXT    NOT NULL DEFAULT '',
+  smtp_user     TEXT    NOT NULL DEFAULT '',
+  smtp_secret   TEXT    NOT NULL DEFAULT '',
+  smtp_from     TEXT    NOT NULL DEFAULT '',
+  smtp_host     TEXT    NOT NULL DEFAULT '',
+  smtp_port     INTEGER NOT NULL DEFAULT 0,
+  -- Typed by hand, not fetched from Google: a real "Fetch Aliases" would need
+  -- Gmail API OAuth, which is exactly the external setup mail/smtp.js already
+  -- explains this product avoids. This just parses what was pasted into a
+  -- choosable list — "fetch" names the action, not a network call.
+  aliases       JSONB   NOT NULL DEFAULT '[]',
+  -- Which of `aliases` sends. Sticky — chosen once, stays until re-edited,
+  -- same contract as verticals.smtp_send_as.
+  active_alias  TEXT    NOT NULL DEFAULT '',
+  -- Per-account script override. Blank means "use the vertical's own script":
+  -- most accounts never set these; they exist for the tenant that wants
+  -- account 1 pitching one way and account 2 another.
+  subject       TEXT    NOT NULL DEFAULT '',
+  body          TEXT    NOT NULL DEFAULT '',
+  -- Outbound messages/day before round robin skips this account. 0 = no cap.
+  daily_limit   INTEGER NOT NULL DEFAULT 0,
+  enabled       BOOLEAN NOT NULL DEFAULT true,
+  position      INTEGER NOT NULL DEFAULT 0,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sending_accounts_vertical_idx ON sending_accounts (vertical_id, position, id);
+
+-- Every vertical that already has a working single account gets it carried
+-- over as "Account 1", so the old single-account path and the new
+-- multi-account one describe the same mailbox rather than two different
+-- ones. Guarded on a vertical not already holding a row, so this runs once.
+INSERT INTO sending_accounts (vertical_id, label, smtp_user, smtp_secret, smtp_from,
+                               smtp_host, smtp_port, active_alias, subject, body)
+SELECT v.id, 'Account 1', v.smtp_user, v.smtp_secret, v.smtp_from,
+       v.smtp_host, v.smtp_port, v.smtp_send_as, v.subject, v.body
+  FROM verticals v
+ WHERE v.smtp_user <> ''
+   AND NOT EXISTS (SELECT 1 FROM sending_accounts sa WHERE sa.vertical_id = v.id);
+
 -- ===========================================================================
 -- MIGRATIONS — single tenant to multi tenant
 --
@@ -607,11 +659,20 @@ CREATE TABLE IF NOT EXISTS emails (
   -- This is what lets one address be mailed once PER SCRIPT and never twice
   -- with the same one.
   kind       TEXT NOT NULL DEFAULT '',
+  -- Which sending_accounts row actually sent this, when the vertical has any.
+  -- NULL for a legacy single-account send and for every inbound row — this is
+  -- what today's-count and round robin are computed from, so no separate
+  -- counter table has to be kept in step with it.
+  sending_account_id INTEGER REFERENCES sending_accounts(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE emails ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE emails ADD COLUMN IF NOT EXISTS sending_account_id INTEGER
+  REFERENCES sending_accounts(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS emails_company_idx ON emails (company_id, at, id);
 CREATE INDEX IF NOT EXISTS emails_thread_idx  ON emails (thread_id) WHERE thread_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS emails_sending_account_idx ON emails (sending_account_id, at)
+  WHERE sending_account_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS history (
   id         SERIAL PRIMARY KEY,

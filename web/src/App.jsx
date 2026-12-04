@@ -643,7 +643,10 @@ export default function App({
   const stopRef = useRef(false);
 
   const scriptReady = !!(vertical.subject || "").trim() && !!(vertical.body || "").trim();
-  const credsReady = !!vertical.smtpUser && vertical.smtpConfigured !== false;
+  /* smtpConfigured now covers the legacy single account OR any enabled row in
+     sending_accounts — see db.js's VERTICAL_LIST — so this is true the moment
+     either path has a working mailbox, with no need to also check smtpUser. */
+  const credsReady = !!vertical.smtpConfigured;
 
   /* Sent-state is PER SCRIPT: the first touch and each follow-up track their
      own outbound record per address, so a follow-up can reach an address the

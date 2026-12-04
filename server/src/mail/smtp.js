@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { resolveTxt } from "node:dns/promises";
 import { open } from "../crypto.js";
 
 /* ----------------------------------------------------------------------
@@ -132,6 +133,129 @@ export async function send(vertical, { to, subject, text, html, inReplyTo, refer
   } catch (e) {
     throw new Error(friendly(e, vertical));
   }
+}
+
+/* ----------------------------------------------------------------------
+   Multiple sending accounts
+
+   A vertical with rows in sending_accounts spreads its outbound load across
+   them instead of one mailbox taking it all — each account's own daily_limit
+   is what a Gmail account actually enforces before it starts bouncing or
+   getting itself flagged, so round robin exists to stay under those, not
+   just to balance load for its own sake.
+---------------------------------------------------------------------- */
+
+/* `accounts` must already carry `sentToday` (enabledSendingAccountsForSend in
+   db.js computes it alongside the row, one query for the whole vertical
+   rather than one per account). Returns a `pick()` that walks the list once
+   per call, starting after whichever account it handed out last, and skips
+   anything already at its limit for today — `used` tracks calls made so far
+   THIS BATCH, layered on top of what was already sent today, so a single
+   bulk send doesn't blow past the limit mid-loop between individual commits
+   to `emails`. `pick()` returns null once every account is exhausted; the
+   caller decides what that means (skip the recipient, stop the batch). */
+export function roundRobinPicker(accounts) {
+  const used = new Map(accounts.map((a) => [a.id, a.sentToday || 0]));
+  let i = 0;
+  return function pick() {
+    for (let n = 0; n < accounts.length; n++) {
+      const idx = (i + n) % accounts.length;
+      const a = accounts[idx];
+      if (!a.dailyLimit || used.get(a.id) < a.dailyLimit) {
+        i = idx + 1;
+        used.set(a.id, used.get(a.id) + 1);
+        return a;
+      }
+    }
+    return null;
+  };
+}
+
+/* ----------------------------------------------------------------------
+   Deliverability — SPF / DKIM / DMARC
+
+   Not an inbox-placement service: those need a paid API and a seed list of
+   test addresses. This checks the one thing actually within the tenant's
+   control and the one thing that most reliably decides spam vs. inbox for a
+   custom domain — whether the domain's own DNS authorises this mail server
+   to send as it. A brand-new domain (the prompting case: casevelocitymarketing.com
+   had no mail stood up for it at all) fails every check here until its DNS
+   is set, which is exactly the signal that matters before a single message
+   goes out from it.
+---------------------------------------------------------------------- */
+
+const txtLines = (records) => records.map((parts) => parts.join(""));
+
+async function checkSpf(domain) {
+  try {
+    const found = txtLines(await resolveTxt(domain)).find((t) => /^v=spf1/i.test(t));
+    return found
+      ? { status: "ok", record: found }
+      : { status: "fail", record: null,
+          help: `No SPF record on ${domain}. Add a TXT record at ${domain}: ` +
+            `"v=spf1 include:_spf.google.com ~all" (adjust include: for whichever ` +
+            `service actually sends — Gmail's is shown) so receiving mail servers ` +
+            `know this server is allowed to send as ${domain}.` };
+  } catch {
+    return { status: "fail", record: null,
+      help: `Couldn't read any DNS TXT records for ${domain} — check the domain is spelled right and has a zone at all.` };
+  }
+}
+
+async function checkDmarc(domain) {
+  const sub = `_dmarc.${domain}`;
+  try {
+    const found = txtLines(await resolveTxt(sub)).find((t) => /^v=DMARC1/i.test(t));
+    if (!found)
+      return { status: "fail", record: null,
+        help: `No DMARC record at ${sub}. Add a TXT record there: ` +
+          `"v=DMARC1; p=quarantine; rua=mailto:you@${domain}" — without one, ` +
+          `mailbox providers have no policy to fall back on when SPF or DKIM fails.` };
+    const policy = /p=(\w+)/i.exec(found)?.[1]?.toLowerCase();
+    if (policy === "none")
+      return { status: "warn", record: found,
+        help: `DMARC is present at ${sub} but set to "p=none" — it reports failures ` +
+          `without doing anything about them. Once SPF/DKIM are solid, tighten it to ` +
+          `"p=quarantine" or "p=reject".` };
+    return { status: "ok", record: found };
+  } catch {
+    return { status: "fail", record: null,
+      help: `No DMARC record found at ${sub}.` };
+  }
+}
+
+async function checkDkim(domain, selector) {
+  const sels = [...new Set([selector, "google"].filter(Boolean))];
+  for (const s of sels) {
+    try {
+      const found = txtLines(await resolveTxt(`${s}._domainkey.${domain}`))
+        .find((t) => /v=DKIM1|p=/i.test(t));
+      if (found) return { status: "ok", record: found, selector: s };
+    } catch { /* try the next selector */ }
+  }
+  return { status: "fail", record: null, selector: sels[0],
+    help: `No DKIM record found for ${domain} under selector "${sels[0]}". ` +
+      `Google Workspace shows its DKIM TXT record under Apps → Gmail → Authenticate ` +
+      `email in the admin console — publish it, then re-check (pass ?selector=name ` +
+      `here if the console names a selector other than the default).` };
+}
+
+/* `identity` is whatever the account would actually show as its From domain —
+   caller works that out the same way fromAddressFor does (active alias, else
+   smtp_from, else smtp_user). Gmail authenticates @gmail.com senders itself;
+   there is no tenant-controlled DNS to check, so this short-circuits rather
+   than reporting a false failure for something the tenant can't fix anyway. */
+export async function dnsHealthCheck(identity, selector) {
+  const domain = String(identity || "").split("@")[1]?.toLowerCase() || "";
+  if (!domain) return { domain: "", applicable: false, reason: "No domain to check yet." };
+  if (domain === "gmail.com") {
+    return { domain, applicable: false,
+      reason: "This sends from a plain @gmail.com address — Gmail authenticates those itself. SPF/DKIM/DMARC apply to a custom domain, not to gmail.com." };
+  }
+  const [spf, dmarc, dkim] = await Promise.all([
+    checkSpf(domain), checkDmarc(domain), checkDkim(domain, selector),
+  ]);
+  return { domain, applicable: true, spf, dmarc, dkim };
 }
 
 /* The errors people actually hit, said in words that name the fix. Everything

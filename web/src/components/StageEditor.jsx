@@ -56,8 +56,8 @@ export function StageEditor({ stages, companies, onSave, onCancel }) {
           <div style={S.modalStep}>Pipeline</div>
           <h2 style={S.modalTitle}>Edit your stages</h2>
           <p style={S.modalSub}>
-            These are the columns on the board and the steps a company walks through.
-            Replied, Meeting set and Closed sit outside this and can't be changed.
+            These are the columns on the board and every step a company walks through —
+            add, rename, reorder or remove any of them.
           </p>
         </div>
 

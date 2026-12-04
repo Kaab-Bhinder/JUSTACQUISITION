@@ -97,10 +97,18 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
       `SELECT id, name, sender_name AS "senderName" FROM organizations WHERE id = $1`,
       [req.orgId]);
 
+    /* Read once, up front — nothing below changes it, and every message
+       needs it to decide whether it advances the stage it lands on. */
+    const { rows: stageRows } = await query(
+      `SELECT id, label FROM stages WHERE vertical_id = $1 ORDER BY position, id`,
+      [req.verticalId]);
+    const order = stageRows.map(s => s.id);
+
     /* One message per email a row carries, each greeted by the name its
        column is linked to — a row with three filled email columns sends
        three personalised messages. */
     const sent = [], failed = [], skipped = [];
+    const advanced = new Set();
     let dead = false;
     for (const c of targets) {
       if (dead) break;
@@ -185,10 +193,22 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
         let finalText = isHtml ? htmlToText(filled) : filled;
         let finalHtml = isHtml ? filled : null;
         /* Bodies don't travel with company rows any more; the one being
-           quoted is read here, by id, only when there is one to quote. */
-        const prevBody = prev
-          ? (await query(`SELECT body FROM emails WHERE id = $1`, [prev.id])).rows[0]?.body || ""
-          : "";
+           quoted is read here, by id, only when there is one to quote. A
+           failure here is a failure to decorate the message with a quote,
+           never a reason not to send it — falling back to "" below just
+           means this one message goes out unquoted, the same as a follow-up
+           with no earlier thread at all. Letting this throw instead would
+           escape the per-recipient try/catch around the actual send and take
+           every message already sent earlier in this same request down with
+           it: delivered mail that the database would then have no record of. */
+        let prevBody = "";
+        if (prev) {
+          try {
+            prevBody = (await query(`SELECT body FROM emails WHERE id = $1`, [prev.id])).rows[0]?.body || "";
+          } catch (e) {
+            console.error(`[emails] couldn't load the message being quoted (id ${prev.id}): ${e.message}`);
+          }
+        }
         if (isFu && prev && prevBody.trim()) {
           const esc = (s) => String(s).replace(/&/g, "&amp;")
             .replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -220,9 +240,86 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
           firstContactFu: isFu && !prev,
         };
         try {
-          const info = await smtpSend(acct || v, draft);
-          sent.push({ company: c, ...draft, body: finalHtml || finalText,
-            messageId: info?.messageId || null, sendingAccountId: acct?.id || null });
+          let info, capReached = false;
+          if (acct) {
+            /* `pick()` decided this recipient's account from a snapshot of
+               today's counts taken once at the top of the request — exactly
+               right for spreading load, but it means two concurrent /send
+               requests (two tabs, two reps) can each see headroom on the same
+               nearly-full account and both proceed, together sending past its
+               real daily_limit. pg_advisory_xact_lock keyed on the account id
+               serializes that: whichever request gets here first re-checks
+               the LIVE count and sends while still holding the lock, so the
+               second can't even start its own check until the first's
+               transaction has committed. The send itself has to happen inside
+               this same transaction — checking the cap and then sending
+               afterward, lock released in between, reopens the exact window
+               this exists to close. Nothing is written to the database in
+               here, so a send failure just rolls back a lock, never a row. */
+            await tx(async (client) => {
+              await client.query(`SELECT pg_advisory_xact_lock($1)`, [acct.id]);
+              if (acct.dailyLimit) {
+                const { rows: [{ n }] } = await client.query(
+                  `SELECT count(*)::int AS n FROM emails
+                    WHERE sending_account_id = $1 AND direction = 'out' AND at = CURRENT_DATE`,
+                  [acct.id]);
+                if (n >= acct.dailyLimit) { capReached = true; return; }
+              }
+              info = await smtpSend(acct, draft);
+            });
+          } else {
+            info = await smtpSend(v, draft);
+          }
+
+          if (capReached) {
+            failed.push({ id: c.id, name: c.name, to: r.email,
+              why: "This sending account hit today's limit while this batch was running." });
+            continue;
+          }
+
+          const d = { ...draft, body: finalHtml || finalText,
+            messageId: info?.messageId || null, sendingAccountId: acct?.id || null };
+
+          /* Recorded right here, one message at a time, rather than piled
+             into `sent` and written in a single transaction after the whole
+             loop finishes. That used to mean a later recipient's failure —
+             or just this request outliving a reverse-proxy timeout — threw
+             away the database row for every message already, genuinely,
+             delivered earlier in the same batch: sent mail with no record of
+             having sent it, and nothing stopping it being sent again. Each
+             message's own insert-and-maybe-advance is now the unit of work,
+             so what's recorded can never fall behind what actually went out. */
+          try {
+            await tx(async (client) => {
+              await client.query(
+                `INSERT INTO emails (company_id, direction, at, addr, subject, body, read, message_id, kind, thread_id, sending_account_id)
+                 VALUES ($1,'out',CURRENT_DATE,$2,$3,$4,true,$5,$6,$7,$8)
+                 ON CONFLICT (message_id) DO NOTHING`,
+                [c.id, d.to, d.subject, d.body, d.messageId, kind,
+                 d.threadRoot || d.messageId, d.sendingAccountId || null]);
+
+              const i = order.indexOf(c.stage);
+              if (advance && i > -1 && i < order.length - 1 && !advanced.has(c.id)) {
+                advanced.add(c.id);
+                await client.query(
+                  `UPDATE companies SET stage = $1, stage_since = CURRENT_DATE, updated_at = now()
+                    WHERE id = $2`, [order[i + 1], c.id]);
+                await addHistory(client, c.id, `Emailed ${d.to} — moved to ${stageRows[i + 1].label}`);
+              } else {
+                await addHistory(client, c.id, d.firstContactFu
+                  ? `Follow-up went to ${d.to} as a FIRST contact — no earlier thread existed`
+                  : `Emailed ${d.to}: ${d.subject.slice(0, 40)}`);
+              }
+            });
+          } catch (e) {
+            /* The message is real and delivered regardless of what happens
+               here — it must stay counted as sent, never retried, and never
+               silently dropped. Surfaced server-side so a pattern of these
+               gets noticed rather than hidden inside a 200 response. */
+            console.error(`[emails] sent to ${d.to} but couldn't record it: ${e.message}`);
+          }
+
+          sent.push({ company: c, ...d });
         } catch (e) {
           failed.push({ id: c.id, name: c.name, to: r.email, why: e.message });
           /* In single-account mode an auth failure will fail every remaining
@@ -239,41 +336,6 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
         (skipped.length ? "None of those companies have an email address." : "Nothing went out.");
       return res.status(400).json({ error: why, failed, skipped });
     }
-
-    await tx(async (client) => {
-      const { rows: stages } = await client.query(
-        `SELECT id, label FROM stages WHERE vertical_id = $1 ORDER BY position, id`,
-        [req.verticalId]);
-      const order = stages.map(s => s.id);
-
-      /* Every message lands on the thread; the stage moves once per company,
-         not once per address. */
-      const advanced = new Set();
-      for (const d of sent) {
-        /* The body recorded is the body sent — HTML when the script was
-           HTML — so the thread shows the styled message, images included. */
-        await client.query(
-          `INSERT INTO emails (company_id, direction, at, addr, subject, body, read, message_id, kind, thread_id, sending_account_id)
-           VALUES ($1,'out',CURRENT_DATE,$2,$3,$4,true,$5,$6,$7,$8)
-           ON CONFLICT (message_id) DO NOTHING`,
-          [d.company.id, d.to, d.subject, d.body, d.messageId, kind,
-           d.threadRoot || d.messageId, d.sendingAccountId || null]);
-
-        const i = order.indexOf(d.company.stage);
-        if (advance && i > -1 && i < order.length - 1 && !advanced.has(d.company.id)) {
-          advanced.add(d.company.id);
-          await client.query(
-            `UPDATE companies SET stage = $1, stage_since = CURRENT_DATE, updated_at = now()
-              WHERE id = $2`, [order[i + 1], d.company.id]);
-          await addHistory(client, d.company.id,
-            `Emailed ${d.to} — moved to ${stages[i + 1].label}`);
-        } else {
-          await addHistory(client, d.company.id, d.firstContactFu
-            ? `Follow-up went to ${d.to} as a FIRST contact — no earlier thread existed`
-            : `Emailed ${d.to}: ${d.subject.slice(0, 40)}`);
-        }
-      }
-    });
 
     res.json({
       companies: await companiesByIds([...new Set(sent.map(d => d.company.id))], req.orgId),

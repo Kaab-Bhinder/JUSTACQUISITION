@@ -30,37 +30,61 @@ export async function mailState() {
 /* ----------------------------------------------------------------------
    Which mailboxes to read
 
-   Every vertical that can send can also be read: a Gmail app password works
+   Every mailbox that can send can also be read: a Gmail app password works
    for IMAP exactly as it works for SMTP, so the account someone saved to
    send outreach detects the replies to it with zero extra setup. The env
    pair (IMAP_USER / IMAP_PASSWORD) still works and is checked first; one
-   mailbox is only ever polled once however many verticals share it.
----------------------------------------------------------------------- */
+   mailbox is only ever polled once however many verticals — or sending
+   accounts within one vertical — share it.
+
+   Two sources, both scanned: a vertical's own legacy smtp_* columns (the
+   single-mailbox design everything had before sending_accounts existed) and
+   every enabled row in sending_accounts. A vertical that has moved to
+   multiple accounts stops writing to its own smtp_* columns, so skipping
+   the second source here would silently stop reply detection for it — which
+   is exactly what happened before this function read sending_accounts at
+   all. */
+const rowToAccount = (r, seen) => {
+  const key = r.user.toLowerCase();
+  if (seen.has(key)) return null;
+  const pass = openSecret(r.secret);
+  if (!pass) return null;              // sealed under a lost key — unusable
+  seen.add(key);
+  /* An account on its own mail host reads replies from that host too:
+     smtp.example.com almost universally pairs with imap.example.com.
+     Gmail-hosted accounts keep the default. */
+  const custom = r.smtpHost && !/gmail\.com$/i.test(r.smtpHost);
+  return {
+    user: r.user, pass, source: r.source,
+    ...(custom ? { imapHost: r.smtpHost.replace(/^smtp\./i, "imap.") } : {}),
+  };
+};
+
 export async function mailAccounts() {
   const out = [];
   const seen = new Set();
   const env = envAccount();
   if (env) { out.push(env); seen.add(env.user.toLowerCase()); }
 
-  const { rows } = await query(
+  const { rows: vRows } = await query(
     `SELECT DISTINCT smtp_user AS "user", smtp_secret AS secret,
             smtp_host AS "smtpHost"
        FROM verticals WHERE smtp_user <> '' AND smtp_secret <> ''`);
-  for (const r of rows) {
-    const key = r.user.toLowerCase();
-    if (seen.has(key)) continue;
-    const pass = openSecret(r.secret);
-    if (!pass) continue;               // sealed under a lost key — unusable
-    seen.add(key);
-    /* An account on its own mail host reads replies from that host too:
-       smtp.example.com almost universally pairs with imap.example.com.
-       Gmail-hosted accounts keep the default. */
-    const custom = r.smtpHost && !/gmail\.com$/i.test(r.smtpHost);
-    out.push({
-      user: r.user, pass, source: "vertical sending account",
-      ...(custom ? { imapHost: r.smtpHost.replace(/^smtp\./i, "imap.") } : {}),
-    });
+  for (const r of vRows) {
+    const acct = rowToAccount({ ...r, source: "vertical sending account" }, seen);
+    if (acct) out.push(acct);
   }
+
+  const { rows: saRows } = await query(
+    `SELECT DISTINCT smtp_user AS "user", smtp_secret AS secret,
+            smtp_host AS "smtpHost"
+       FROM sending_accounts
+      WHERE enabled AND smtp_user <> '' AND smtp_secret <> ''`);
+  for (const r of saRows) {
+    const acct = rowToAccount({ ...r, source: "sending account" }, seen);
+    if (acct) out.push(acct);
+  }
+
   return out;
 }
 

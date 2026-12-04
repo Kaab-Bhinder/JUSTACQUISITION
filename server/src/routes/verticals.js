@@ -340,6 +340,25 @@ verticals.post("/:id/sending-accounts", async (req, res, next) => {
     const dailyLimit = Number(b.dailyLimit) || 0;
     if (dailyLimit < 0) return res.status(400).json({ error: "Daily limit can't be negative." });
 
+    const enabled = b.enabled !== false;
+    /* One real mailbox, added twice as two "accounts" — in this vertical or
+       even another one — is two independent daily_limit allowances the round
+       robin treats as separate capacity, so together they can send well past
+       what the mailbox's own provider actually permits before flagging or
+       suspending it. Scoped to enabled rows only: a disabled duplicate sends
+       nothing, so it carries none of that risk. */
+    if (enabled && user) {
+      const { rows: dupe } = await query(
+        `SELECT sa.id, sa.label, v.name AS "verticalName" FROM sending_accounts sa
+           JOIN verticals v ON v.id = sa.vertical_id
+          WHERE sa.enabled AND lower(sa.smtp_user) = $1 LIMIT 1`,
+        [user]);
+      if (dupe.length)
+        return res.status(409).json({ error: `${user} is already an enabled sending account ` +
+          `(${dupe[0].label || "unlabelled"}, on ${dupe[0].verticalName}) — the same mailbox twice ` +
+          `splits its real daily limit across two rows the round robin thinks are independent.` });
+    }
+
     const { rows: [{ nextPos }] } = await query(
       `SELECT COALESCE(max(position) + 1, 0) AS "nextPos" FROM sending_accounts WHERE vertical_id = $1`,
       [id]);
@@ -353,7 +372,7 @@ verticals.post("/:id/sending-accounts", async (req, res, next) => {
       [id, String(b.label ?? "").trim().slice(0, 60) || `Account ${nextPos + 1}`,
        user, secret, String(b.smtpFrom ?? "").trim().slice(0, 100), host, port,
        JSON.stringify(aliases), activeAlias, subject, script, dailyLimit,
-       b.enabled !== false, nextPos]);
+       enabled, nextPos]);
 
     res.status(201).json({ created: rows[0].id, accounts: await sendingAccountsFor(id) });
   } catch (e) { next(e); }
@@ -426,6 +445,23 @@ verticals.patch("/:id/sending-accounts/:said", async (req, res, next) => {
     if (b.position !== undefined) set("position", Number(b.position) || 0);
 
     if (!sets.length) return res.status(400).json({ error: "Nothing to change." });
+
+    /* Same check as on create, run again here: a PATCH that enables this row
+       or changes which mailbox it logs into can just as easily create the
+       same two-rows-one-mailbox situation an initial save avoided. */
+    const effectiveUser = b.smtpUser !== undefined ? String(b.smtpUser).trim().toLowerCase() : existing.smtpUser;
+    const effectiveEnabled = b.enabled !== undefined ? !!b.enabled : existing.enabled;
+    if (effectiveEnabled && effectiveUser) {
+      const { rows: dupe } = await query(
+        `SELECT sa.id, sa.label, v.name AS "verticalName" FROM sending_accounts sa
+           JOIN verticals v ON v.id = sa.vertical_id
+          WHERE sa.enabled AND lower(sa.smtp_user) = $1 AND sa.id <> $2 LIMIT 1`,
+        [effectiveUser, said]);
+      if (dupe.length)
+        return res.status(409).json({ error: `${effectiveUser} is already an enabled sending account ` +
+          `(${dupe[0].label || "unlabelled"}, on ${dupe[0].verticalName}) — the same mailbox twice ` +
+          `splits its real daily limit across two rows the round robin thinks are independent.` });
+    }
 
     vals.push(said, id);
     const { rowCount } = await query(

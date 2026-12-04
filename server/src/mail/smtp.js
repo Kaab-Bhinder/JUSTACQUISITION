@@ -44,13 +44,15 @@ const hostFor = (v) => v?.smtpHost || HOST;
 const portFor = (v) => Number(v?.smtpPort) || PORT;
 const isGmail = (v) => /gmail\.com$/i.test(hostFor(v));
 
-/* What the From address actually is. Send-As exists because Gmail keeps a
-   registry of verified aliases; no other host offers that contract, so on a
-   custom server the account sends as itself, always. One function, used by
+/* What the From address actually is. An alias here is one the user has
+   already verified against their own provider — Gmail's "Send mail as"
+   registry, or (just as real) a Private Email mailbox alias, which Namecheap
+   itself documents as "you can send email from an alias, but you can't use
+   one to log in." Either way the provider enforces what it'll actually let
+   through; this just asks for what the user picked. One function, used by
    the send path, the test endpoint and (mirrored) the previews — the number
    the user sees is the number that dials. */
-export const fromAddressFor = (v) =>
-  (isGmail(v) && v?.smtpSendAs) || v?.smtpUser || "";
+export const fromAddressFor = (v) => v?.smtpSendAs || v?.smtpUser || "";
 
 export function transporterFor(vertical) {
   const user = String(vertical.smtpUser || "").trim();

@@ -5,10 +5,15 @@ import { parseMessage, stripHtml } from "./parse.js";
 /* ----------------------------------------------------------------------
    IMAP — reading replies out of your mailbox
 
-   Read-only, by construction: IMAP is opened on the INBOX and nothing here
-   sends, moves, deletes or marks anything. The app has no way to mail a buyer
-   on your behalf — outbound goes through a Gmail compose link that you press
-   send on yourself.
+   Read-only on the INBOX, by construction: nothing here moves, deletes or
+   marks anything there. One narrow exception exists — appendSent, at the
+   bottom of this file — which ADDS a copy of a message the server just sent
+   to the account's own Sent folder. Gmail does this itself for anything that
+   goes out through smtp.gmail.com; a mailbox on another host (Private Email
+   and most others) does not, so a message sent through it is real and
+   delivered but invisible in the account's own Sent folder and in any reply
+   thread the owner later goes looking for by hand. That's what this exists
+   to fix — never to move, delete or alter anything already there.
 
    Setup for Gmail (about three minutes):
      1. Turn on 2-step verification: myaccount.google.com/security
@@ -221,4 +226,47 @@ export async function findSentToMany(account, { from, tos, mailbox = "[Gmail]/Al
     }
     return out;
   }, mailbox);
+}
+
+/* ----------------------------------------------------------------------
+   Archiving what we just sent
+
+   No mailbox lock here — APPEND doesn't need the target mailbox selected,
+   so this connects and disconnects without ever calling withMailbox (which
+   always opens one, read-only, on its way to doing something else). */
+async function withClient(account, fn) {
+  if (!account?.user || !account?.pass) throw new Error("IMAP is not configured.");
+  const client = new ImapFlow(settings(account));
+  client.on("error", (e) => {
+    console.error(`[mail] ${account.user}: ${e?.code || ""} ${e?.message || e}`);
+  });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.logout().catch(() => { try { client.close(); } catch { /* closed */ } });
+  }
+}
+
+/* The mailbox named \Sent by RFC 6154 where the server advertises one;
+   otherwise the common names, in the order a real server is likeliest to
+   use one. Falling back to the literal string "Sent" rather than throwing
+   lets APPEND itself be the one that reports a server with none of these. */
+async function sentMailboxPath(client) {
+  const list = await client.list();
+  const special = list.find((m) => m.specialUse === "\\Sent");
+  if (special) return special.path;
+  const named = list.find((m) => /^sent( items)?$/i.test(m.name));
+  return named?.path || "Sent";
+}
+
+/* `raw` is a full RFC822 message — same Message-ID and body as what the SMTP
+   server was just handed, so what the user finds here is what actually went
+   out, not a paraphrase of it. Marked \Seen: it's a copy of your own
+   outgoing mail, not something arriving for you to triage. */
+export async function appendSent(account, raw, { date } = {}) {
+  return withClient(account, async (client) => {
+    const path = await sentMailboxPath(client);
+    await client.append(path, raw, ["\\Seen"], date);
+  });
 }

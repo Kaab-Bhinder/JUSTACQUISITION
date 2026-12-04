@@ -1,6 +1,8 @@
 import nodemailer from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { resolveTxt } from "node:dns/promises";
 import { open } from "../crypto.js";
+import { appendSent } from "./imap.js";
 
 /* ----------------------------------------------------------------------
    Sending
@@ -123,7 +125,7 @@ export async function send(vertical, { to, subject, text, html, inReplyTo, refer
     : address;
 
   try {
-    return await t.sendMail({
+    const info = await t.sendMail({
       from, to, subject, text,
       ...(html ? { html, attachDataUrls: true } : {}),
       /* A follow-up that references the first touch lands in the SAME
@@ -132,9 +134,45 @@ export async function send(vertical, { to, subject, text, html, inReplyTo, refer
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(references ? { references } : {}),
     });
+    /* Gmail puts a copy in the account's own Sent folder itself; nothing else
+       does. Best-effort and after the fact — the send already succeeded, so
+       a mailbox that won't let us in for this is a missing archive copy, not
+       a failed send. */
+    if (!isGmail(vertical)) {
+      archiveSent(vertical, { from, to, subject, text, html, messageId: info.messageId, inReplyTo, references })
+        .catch((e) => console.error(`[mail] sent copy not archived for ${address}: ${e?.message || e}`));
+    }
+    return info;
   } catch (e) {
     throw new Error(friendly(e, vertical));
   }
+}
+
+/* Rebuilds the message that was just sent and IMAP-APPENDs it to the account's
+   own Sent folder. Not the exact bytes nodemailer put on the wire — same
+   headers and body, composed a second time — but it carries the same
+   Message-ID, so a reply still threads onto it correctly whichever copy the
+   owner opens. IMAP credentials are the same login that just authenticated
+   over SMTP; Private Email (and most hosts) answer both protocols on one
+   mailbox. imapHost assumes the SMTP host answers IMAP too, true for Private
+   Email — a host where that doesn't hold just fails here, archive-only. */
+async function archiveSent(vertical, { from, to, subject, text, html, messageId, inReplyTo, references }) {
+  const user = String(vertical.smtpUser || "").trim();
+  const pass = open(vertical.smtpSecret);
+  if (!user || !pass) return;
+
+  const composer = new MailComposer({
+    from, to, subject, text,
+    ...(html ? { html } : {}),
+    messageId,
+    ...(inReplyTo ? { inReplyTo } : {}),
+    ...(references ? { references } : {}),
+    date: new Date(),
+  });
+  const raw = await new Promise((resolve, reject) => {
+    composer.compile().build((e, message) => (e ? reject(e) : resolve(message)));
+  });
+  await appendSent({ user, pass, imapHost: hostFor(vertical) }, raw);
 }
 
 /* ----------------------------------------------------------------------

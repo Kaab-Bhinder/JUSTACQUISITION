@@ -53,7 +53,7 @@ export const S = {
   canvasList: { display: "flex", flexDirection: "column", overflow: "hidden" },
 
   board: { display: "grid", gridTemplateColumns: "repeat(4, minmax(240px,1fr))", gap: 16, minWidth: 1040 },
-  col: { background: "var(--surface-3)", borderRadius: 16, display: "flex", flexDirection: "column", maxHeight: "100%" },
+  col: { background: "var(--surface-3)", border: "1px solid var(--line-soft)", borderRadius: 16, display: "flex", flexDirection: "column", maxHeight: "100%", boxShadow: "var(--shadow-1)" },
   colHead: { padding: "15px 15px 12px" },
   stageDot: { width: 9, height: 9, borderRadius: 3, flexShrink: 0 },
   colTitle: { fontSize: 14, fontWeight: 700 },
@@ -62,7 +62,7 @@ export const S = {
   colBody: { padding: "4px 11px 14px", overflow: "auto", flex: 1 },
   colEmpty: { fontSize: 12, color: "var(--faint)", textAlign: "center", padding: "24px 0" },
 
-  card: { background: "var(--surface)", borderRadius: 12, padding: "13px 14px", marginBottom: 9, cursor: "pointer", border: "1px solid var(--line)", boxShadow: "var(--shadow-1)", transition: "all .16s" },
+  card: { background: "var(--surface)", borderRadius: 14, padding: "13px 14px", marginBottom: 9, cursor: "pointer", border: "1px solid var(--line)", boxShadow: "var(--shadow-1)", transition: "all .16s" },
   /* Two lines, then an ellipsis. A card that grows to fit its title pushes
      every card below it down the column, and the import can always hand us a
      name longer than anything designed for. */
@@ -83,7 +83,7 @@ export const S = {
   listMeta: { display: "flex", alignItems: "center", gap: 10, fontSize: 12.5, fontWeight: 600, color: "var(--faint)", marginBottom: 10 },
   metaOver: { color: "var(--danger)", background: "var(--danger-soft)", padding: "2px 9px", borderRadius: 20, fontSize: 11.5 },
 
-  tableWrap: { flex: "1 1 auto", minHeight: 0, overflow: "auto", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 14, boxShadow: "var(--shadow-1)" },
+  tableWrap: { flex: "1 1 auto", minHeight: 0, overflow: "auto", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 16, boxShadow: "var(--shadow-1)" },
   table: { width: "100%", borderCollapse: "collapse", tableLayout: "fixed", minWidth: 900 },
   th: { position: "sticky", top: 0, zIndex: 2, background: "var(--surface-2)", borderBottom: "1px solid var(--line)", padding: "11px 14px", fontSize: 11.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.7, color: "var(--faint)", userSelect: "none", whiteSpace: "nowrap" },
   thCheck: { padding: "11px 0 11px 15px" },
@@ -150,7 +150,7 @@ export const S = {
   actPrimary: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, background: "var(--accent-fill)", color: "var(--on-accent)", border: "none", padding: "11px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT },
   actWin: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, background: "var(--good)", color: "var(--on-good)", border: "none", padding: "11px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT },
 
-  input: { width: "100%", padding: "11px 13px", border: "1px solid var(--line)", borderRadius: 10, fontSize: 14.5, fontFamily: FONT, outline: "none", color: "var(--ink)", background: "var(--surface)", boxSizing: "border-box" },
+  input: { width: "100%", padding: "11px 13px", border: "1px solid var(--line-soft)", borderRadius: 10, fontSize: 14.5, fontFamily: FONT, outline: "none", color: "var(--ink)", background: "var(--surface-2)", boxSizing: "border-box", transition: "border-color .14s, background .14s" },
   fieldLabel: { display: "block", fontSize: 12.5, fontWeight: 700, color: "var(--ink-2)", marginBottom: 7 },
   formContact: { background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 12, padding: 13, marginBottom: 10 },
   addContactBtn: { display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "1px dashed var(--line)", color: "var(--mute)", padding: "10px", borderRadius: 10, fontSize: 12.5, fontWeight: 600, cursor: "pointer", width: "100%", justifyContent: "center", fontFamily: FONT, marginBottom: 18 },
@@ -465,11 +465,12 @@ export const S = {
      lone sixth tile stranded on a row by itself once the viewport could just
      barely fit five. */
   kpiGrid: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 14 },
-  kpiCard: { background: "var(--surface)", borderRadius: 16, padding: "18px 20px",
+  kpiCard: { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 16, padding: "18px 20px",
     boxShadow: "var(--shadow-1)", display: "flex", flexDirection: "column", gap: 12,
     minWidth: 0 },
   kpiTop: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  kpiIcon: { width: 36, height: 36, borderRadius: 11, display: "grid", placeItems: "center", flexShrink: 0 },
+  kpiIcon: { width: 40, height: 40, borderRadius: 12, display: "grid", placeItems: "center", flexShrink: 0,
+    boxShadow: "inset 0 1px 0 rgba(255,255,255,.4)" },
   kpiTrend: { fontSize: 11, fontWeight: 800, padding: "3px 7px", borderRadius: 20, whiteSpace: "nowrap" },
   kpiTrendUp: { color: "var(--good)", background: "var(--good-soft)" },
   kpiTrendFlat: { color: "var(--faint)", background: "var(--surface-3)" },
@@ -477,7 +478,7 @@ export const S = {
   kpiLabel: { fontSize: 12.5, fontWeight: 650, color: "var(--mute)" },
 
   dashGrid: { display: "grid", gridTemplateColumns: "1.5fr 1fr", gap: 16, alignItems: "stretch" },
-  dashCard: { background: "var(--surface)", borderRadius: 16, padding: "20px 22px 18px",
+  dashCard: { background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 16, padding: "20px 22px 18px",
     boxShadow: "var(--shadow-1)", minWidth: 0, display: "flex", flexDirection: "column" },
   dashCardHead: { display: "flex", alignItems: "baseline", justifyContent: "space-between",
     gap: 10, marginBottom: 18, flexWrap: "wrap" },
@@ -623,8 +624,8 @@ export const CSS = `
     --bulk-bg:#04302E; --bulk-ink:#EAF7F6; --bulk-mute:#8FBDB9;
     --bulk-btn:rgba(255,255,255,.10); --bulk-border:rgba(255,255,255,.14); --bulk-danger:#FCA5A5;
 
-    --shadow-1:0 1px 3px rgba(10,46,43,.06);
-    --shadow-2:0 10px 30px rgba(10,46,43,.14);
+    --shadow-1:0 1px 2px rgba(10,46,43,.05), 0 4px 12px rgba(10,46,43,.08);
+    --shadow-2:0 8px 24px rgba(10,46,43,.10), 0 20px 46px rgba(10,46,43,.16);
     --shadow-3:0 12px 34px rgba(4,48,46,.30);
     --scrim:rgba(6,34,32,.42); --track:#CFE1DF;
 
@@ -660,8 +661,8 @@ export const CSS = `
     --bulk-bg:#0ABAB5; --bulk-ink:#04302E; --bulk-mute:rgba(4,48,46,.62);
     --bulk-btn:rgba(4,48,46,.12); --bulk-border:rgba(4,48,46,.18); --bulk-danger:#6B1218;
 
-    --shadow-1:0 1px 3px rgba(0,0,0,.40);
-    --shadow-2:0 10px 30px rgba(0,0,0,.50);
+    --shadow-1:0 1px 2px rgba(0,0,0,.32), 0 4px 14px rgba(0,0,0,.30);
+    --shadow-2:0 8px 24px rgba(0,0,0,.38), 0 20px 46px rgba(0,0,0,.45);
     --shadow-3:0 12px 34px rgba(0,0,0,.55);
     --scrim:rgba(2,12,11,.62); --track:#22403B;
 

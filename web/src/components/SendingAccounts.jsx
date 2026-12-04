@@ -365,6 +365,14 @@ export function DeliverabilityPanel({ verticalId }) {
   const [accounts, setAccounts] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [results, setResults] = useState({});
+  const [selectors, setSelectors] = useState({});
+
+  const check = (id, selector) => {
+    setResults((m) => ({ ...m, [id]: { loading: true } }));
+    api.dnsCheckSendingAccount(verticalId, id, selector)
+      .then((data) => setResults((m) => ({ ...m, [id]: { loading: false, data } })))
+      .catch((e) => setResults((m) => ({ ...m, [id]: { loading: false, error: e.message } })));
+  };
 
   useEffect(() => {
     let alive = true;
@@ -373,12 +381,7 @@ export function DeliverabilityPanel({ verticalId }) {
       const list = (r.accounts || []).filter((a) => a.smtpUser);
       setAccounts(list);
       setLoaded(true);
-      for (const a of list) {
-        setResults((m) => ({ ...m, [a.id]: { loading: true } }));
-        api.dnsCheckSendingAccount(verticalId, a.id)
-          .then((data) => { if (alive) setResults((m) => ({ ...m, [a.id]: { loading: false, data } })); })
-          .catch((e) => { if (alive) setResults((m) => ({ ...m, [a.id]: { loading: false, error: e.message } })); });
-      }
+      for (const a of list) check(a.id);
     }).catch(() => setLoaded(true));
     return () => { alive = false; };
   }, [verticalId]);
@@ -418,6 +421,15 @@ export function DeliverabilityPanel({ verticalId }) {
                     </div>
                   );
                 })}
+                <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 2 }}>
+                  <input style={{ ...S.input, flex: 1, padding: "7px 10px", fontSize: 12 }}
+                    value={selectors[a.id] ?? ""} placeholder="DKIM selector (e.g. your Private Email selector)"
+                    onChange={(e) => setSelectors((m) => ({ ...m, [a.id]: e.target.value }))} />
+                  <button type="button" className="btn-ghost" style={{ ...S.btnGhost, padding: "7px 12px", fontSize: 12 }}
+                    onClick={() => check(a.id, selectors[a.id])}>
+                    Re-check DKIM
+                  </button>
+                </div>
               </div>
             )}
           </div>

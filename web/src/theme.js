@@ -452,6 +452,68 @@ export const S = {
   auBrandText: { fontSize: 14, lineHeight: 1.68, color: "var(--bulk-mute)", margin: 0 },
   auPoint: { display: "flex", alignItems: "flex-start", gap: 11, marginTop: 17, fontSize: 13.5, lineHeight: 1.55 },
   auPointIcon: { flexShrink: 0, marginTop: 2, color: "var(--bulk-ink)", opacity: 0.75 },
+
+  /* ---- dashboard --------------------------------------------------------
+     A KPI row, then two chart cards side by side, then the funnel and (when
+     the vertical has any) a mailbox-load card. Cards are plain surfaces with
+     a shadow rather than a hard border, which is the one deliberate visual
+     break from the rest of the app — stat tiles read better without a boxed
+     outline competing with the number inside them. */
+  dashWrap: { display: "flex", flexDirection: "column", gap: 20, paddingBottom: 8 },
+  /* Fixed at three, not auto-fit: six KPI tiles over three columns is two
+     clean rows at any width this app is actually opened at — auto-fit left a
+     lone sixth tile stranded on a row by itself once the viewport could just
+     barely fit five. */
+  kpiGrid: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0,1fr))", gap: 14 },
+  kpiCard: { background: "var(--surface)", borderRadius: 16, padding: "18px 20px",
+    boxShadow: "var(--shadow-1)", display: "flex", flexDirection: "column", gap: 12,
+    minWidth: 0 },
+  kpiTop: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  kpiIcon: { width: 36, height: 36, borderRadius: 11, display: "grid", placeItems: "center", flexShrink: 0 },
+  kpiTrend: { fontSize: 11, fontWeight: 800, padding: "3px 7px", borderRadius: 20, whiteSpace: "nowrap" },
+  kpiTrendUp: { color: "var(--good)", background: "var(--good-soft)" },
+  kpiTrendFlat: { color: "var(--faint)", background: "var(--surface-3)" },
+  kpiValue: { fontSize: 27, fontWeight: 800, letterSpacing: -0.6, lineHeight: 1.1, fontVariantNumeric: "tabular-nums" },
+  kpiLabel: { fontSize: 12.5, fontWeight: 650, color: "var(--mute)" },
+
+  dashGrid: { display: "grid", gridTemplateColumns: "1.5fr 1fr", gap: 16, alignItems: "stretch" },
+  dashCard: { background: "var(--surface)", borderRadius: 16, padding: "20px 22px 18px",
+    boxShadow: "var(--shadow-1)", minWidth: 0, display: "flex", flexDirection: "column" },
+  dashCardHead: { display: "flex", alignItems: "baseline", justifyContent: "space-between",
+    gap: 10, marginBottom: 18, flexWrap: "wrap" },
+  dashCardTitle: { fontSize: 14.5, fontWeight: 800, letterSpacing: -0.1 },
+  dashCardSub: { fontSize: 11.5, color: "var(--faint)", marginTop: 2 },
+  dashLegend: { display: "flex", gap: 16, alignItems: "center" },
+  dashLegendItem: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 650, color: "var(--ink-2)" },
+  dashLegendDot: { width: 8, height: 8, borderRadius: 3, flexShrink: 0 },
+
+  /* grouped bars: one column per day, two bars inside it */
+  chartBars: { display: "flex", alignItems: "flex-end", gap: 3, height: 150, flex: 1 },
+  chartCol: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center",
+    height: "100%", justifyContent: "flex-end", position: "relative", cursor: "default" },
+  chartBarPair: { display: "flex", alignItems: "flex-end", gap: 2, width: "100%", justifyContent: "center", flex: 1 },
+  chartBar: { width: "38%", maxWidth: 9, borderRadius: "3px 3px 0 0", transition: "opacity .12s" },
+  chartAxis: { display: "flex", marginTop: 8, gap: 3 },
+  chartAxisLabel: { flex: 1, textAlign: "center", fontSize: 9.5, color: "var(--faint)", fontWeight: 600 },
+  chartTooltip: { position: "absolute", bottom: "100%", left: "50%", transform: "translateX(-50%)",
+    marginBottom: 9, background: "var(--bulk-bg)", color: "var(--bulk-ink)", padding: "7px 11px",
+    borderRadius: 9, fontSize: 11.5, fontWeight: 700, whiteSpace: "nowrap", boxShadow: "var(--shadow-2)",
+    zIndex: 5, pointerEvents: "none", lineHeight: 1.5 },
+
+  /* horizontal bars shared by the funnel and mailbox-load cards */
+  hbarRow: { display: "flex", alignItems: "center", gap: 12, marginBottom: 12 },
+  hbarLabel: { width: 128, flexShrink: 0, fontSize: 12.5, fontWeight: 700, color: "var(--ink-2)",
+    overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  hbarTrack: { flex: 1, height: 20, borderRadius: 7, background: "var(--surface-3)", position: "relative", overflow: "hidden" },
+  hbarFill: { position: "absolute", inset: "0 auto 0 0", height: "100%", borderRadius: 7, transition: "width .3s" },
+  hbarMark: { position: "absolute", top: -2, bottom: -2, width: 2, background: "var(--ink)", opacity: 0.35 },
+  hbarCount: { width: 74, flexShrink: 0, textAlign: "right", fontSize: 12.5, fontWeight: 800,
+    fontVariantNumeric: "tabular-nums", color: "var(--ink)" },
+  hbarSub: { fontSize: 10.5, fontWeight: 600, color: "var(--faint)" },
+
+  dashEmpty: { display: "flex", flexDirection: "column", alignItems: "center", gap: 8,
+    padding: "30px 10px", color: "var(--faint)", fontSize: 12.5, textAlign: "center", flex: 1,
+    justifyContent: "center" },
 };
 
 /* ----------------------------------------------------------------------

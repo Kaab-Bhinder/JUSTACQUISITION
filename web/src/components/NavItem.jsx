@@ -9,8 +9,10 @@ export function NavItem({ icon, label, count, active, alert, onClick }) {
       aria-current={active ? "page" : undefined}
       style={{ ...S.navItem, ...(active ? S.navActive : {}) }}>
       <span style={{ display: "flex", alignItems: "center", gap: 11 }}>{icon}{label}</span>
-      <span style={{ ...S.navCount, ...(active ? S.navCountActive : {}),
-        ...(alert && !active ? S.navCountAlert : {}) }}>{count}</span>
+      {count !== undefined && (
+        <span style={{ ...S.navCount, ...(active ? S.navCountActive : {}),
+          ...(alert && !active ? S.navCountAlert : {}) }}>{count}</span>
+      )}
     </button>
   );
 }

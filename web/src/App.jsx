@@ -3,7 +3,7 @@ import {
   Plus, Search, ChevronRight, CheckCircle2, TrendingUp,
   Trash2, List, LayoutGrid, Sun, Moon, Upload, Send,
   Inbox, Reply, ChevronLeft, SlidersHorizontal, Layers,
-  Check, AlertTriangle, Square, Settings2,
+  Check, AlertTriangle, Square, Settings2, LayoutDashboard,
 } from "lucide-react";
 
 import * as api from "./api.js";
@@ -33,6 +33,7 @@ import { ImportModal } from "./components/ImportModal.jsx";
 import { Drawer } from "./components/Drawer.jsx";
 import { AddForm } from "./components/AddForm.jsx";
 import { VerticalSetup } from "./components/VerticalSetup.jsx";
+import { Dashboard } from "./components/Dashboard.jsx";
 
 /* ----------------------------------------------------------------------
    Buyer Outreach CRM — one vertical's board
@@ -57,7 +58,7 @@ export default function App({
 
   const [companies, setCompanies] = useState([]);
   const [boot, setBoot] = useState({ loading: true, error: "" });
-  const [view, setView] = useState("pipeline"); // pipeline | inbox | responded | won
+  const [view, setView] = useState("dashboard"); // dashboard | pipeline | inbox | responded | won
   const [selected, setSelected] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [row, setRow] = useState(() => emptyRow(columns));
@@ -993,7 +994,7 @@ export default function App({
 
   const showBulk = picked.length > 0 && bulkActions.length > 0 &&
     !(view === "pipeline" && layout === "board");
-  const isList = view !== "pipeline" || layout === "list";
+  const isList = view === "inbox" || (view === "pipeline" && layout === "list");
   const dragging = dragId != null;
 
   if (boot.loading || boot.error)
@@ -1068,6 +1069,11 @@ export default function App({
         )}
 
         <nav style={{ marginTop: 14 }}>
+          <NavItem icon={<LayoutDashboard size={18} />} label="Dashboard"
+            active={view === "dashboard"} onClick={() => goto("dashboard")} />
+        </nav>
+
+        <nav style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--sidebar-border)" }}>
           {/* The leads, stage by stage: one page per pipeline stage, right
               where the eye goes. Clicking a stage shows only its leads. */}
           <NavItem icon={<TrendingUp size={18} />} label="All leads" count={counts.pipeline}
@@ -1119,12 +1125,14 @@ export default function App({
         <header style={S.topbar}>
           <div>
             <h1 style={S.h1}>
+              {view === "dashboard" && `${vertical.name} — Dashboard`}
               {view === "pipeline" && (stageFilter === "all"
                 ? `${vertical.name} — All leads`
                 : `${vertical.name} — ${labelOf(stageFilter, stages)}`)}
               {view === "inbox" && "Emails"}
             </h1>
             <p style={S.sub}>
+              {view === "dashboard" && "How this vertical's outreach is doing — volume, replies and where leads stand."}
               {view === "pipeline" && (stageFilter === "all"
                 ? "Every lead this vertical is pursuing. Change a stage from its dropdown, edit a lead from its row."
                 : "Only the leads sitting in this stage. Move one along from its stage dropdown.")}
@@ -1155,15 +1163,21 @@ export default function App({
                 </button>
               </div>
             )}
-            <div style={S.searchWrap}>
-              <Search size={16} style={{ color: "var(--faint)" }} />
-              <input placeholder="Search any column" value={query}
-                onChange={e => setQuery(e.target.value)} style={S.searchInput} />
-            </div>
+            {view !== "dashboard" && (
+              <div style={S.searchWrap}>
+                <Search size={16} style={{ color: "var(--faint)" }} />
+                <input placeholder="Search any column" value={query}
+                  onChange={e => setQuery(e.target.value)} style={S.searchInput} />
+              </div>
+            )}
           </div>
         </header>
 
         <div style={{ ...S.canvas, ...(isList ? S.canvasList : {}) }}>
+          {view === "dashboard" && (
+            <Dashboard vertical={vertical} stages={stages} companies={companies} />
+          )}
+
           {view === "pipeline" && layout === "board" && (
             <div style={S.board}>
               {stages.map(stage => {

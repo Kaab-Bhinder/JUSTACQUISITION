@@ -231,22 +231,20 @@ export async function findSentToMany(account, { from, tos, mailbox = "[Gmail]/Al
 /* ----------------------------------------------------------------------
    Archiving what we just sent
 
-   No mailbox lock here — APPEND doesn't need the target mailbox selected,
-   so this connects and disconnects without ever calling withMailbox (which
-   always opens one, read-only, on its way to doing something else). */
-async function withClient(account, fn) {
-  if (!account?.user || !account?.pass) throw new Error("IMAP is not configured.");
-  const client = new ImapFlow(settings(account));
-  client.on("error", (e) => {
-    console.error(`[mail] ${account.user}: ${e?.code || ""} ${e?.message || e}`);
-  });
-  await client.connect();
-  try {
-    return await fn(client);
-  } finally {
-    await client.logout().catch(() => { try { client.close(); } catch { /* closed */ } });
-  }
-}
+   One connection per mailbox, kept open and reused — the send path fires
+   archiveSent() without waiting on it (smtp.js), so a real campaign batch
+   calls appendSent() for every recipient within moments of each other. A
+   fresh connect-append-disconnect per call used to mean a burst of send
+   this reached a real sending volume turned into dozens of simultaneous
+   IMAP logins against the same mailbox; most budget hosts (Private Email
+   among them) cap concurrent connections per account in the single digits,
+   so most of a batch's archive copies failed — silently, since archiving a
+   sent copy never fails the send itself. ImapFlow serializes commands on
+   one connection by design, so every caller sharing the one pooled client
+   below queues onto it instead of opening its own socket. */
+const imapPools = new Map(); // "user|host" -> Promise<{ client, path }>
+
+const poolKey = (account) => `${account.user.toLowerCase()}|${account.imapHost || process.env.IMAP_HOST || "imap.gmail.com"}`;
 
 /* The mailbox named \Sent by RFC 6154 where the server advertises one;
    otherwise the common names, in the order a real server is likeliest to
@@ -260,13 +258,46 @@ async function sentMailboxPath(client) {
   return named?.path || "Sent";
 }
 
+/* Opens a connection and caches it under its key before awaiting anything,
+   so concurrent callers for the same mailbox — the exact case a send batch
+   creates — find the in-flight connection already there instead of each
+   starting their own. Evicted on error or close so the next call reconnects
+   fresh rather than handing out a dead client forever. */
+function openPooledClient(account) {
+  const key = poolKey(account);
+  const entry = (async () => {
+    const client = new ImapFlow(settings(account));
+    client.on("error", (e) => {
+      console.error(`[mail] ${account.user}: ${e?.code || ""} ${e?.message || e}`);
+    });
+    client.on("close", () => { if (imapPools.get(key) === entry) imapPools.delete(key); });
+    await client.connect();
+    const path = await sentMailboxPath(client);
+    return { client, path };
+  })();
+  imapPools.set(key, entry);
+  entry.catch(() => { if (imapPools.get(key) === entry) imapPools.delete(key); });
+  return entry;
+}
+
+const pooledClient = (account) => imapPools.get(poolKey(account)) || openPooledClient(account);
+
 /* `raw` is a full RFC822 message — same Message-ID and body as what the SMTP
    server was just handed, so what the user finds here is what actually went
    out, not a paraphrase of it. Marked \Seen: it's a copy of your own
-   outgoing mail, not something arriving for you to triage. */
+   outgoing mail, not something arriving for you to triage. One retry on a
+   connection that turned out to be stale (the server side can close an idle
+   one between sends) — a fresh pooled connection, not a second attempt on
+   the same dead socket. */
 export async function appendSent(account, raw, { date } = {}) {
-  return withClient(account, async (client) => {
-    const path = await sentMailboxPath(client);
+  if (!account?.user || !account?.pass) throw new Error("IMAP is not configured.");
+  const { client, path } = await pooledClient(account);
+  try {
     await client.append(path, raw, ["\\Seen"], date);
-  });
+  } catch {
+    /* openPooledClient() overwrites whatever stale entry is still cached,
+       so nothing needs evicting by hand first. */
+    const retry = await openPooledClient(account);
+    await retry.client.append(retry.path, raw, ["\\Seen"], date);
+  }
 }

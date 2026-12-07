@@ -11,7 +11,7 @@ import { S, CSS, orgVars } from "./theme.js";
 import { OrgForm } from "./components/OrgForm.jsx";
 import { OrgMark } from "./components/OrgMark.jsx";
 
-import { emptyRow, byRole, displayValue, recipientsFor, emailColumns } from "./domain/columns.js";
+import { emptyRow, byRole, displayValue, recipientsFor, emailColumns, fillMerge } from "./domain/columns.js";
 import {
   StageCtx, DEFAULT_STAGES, stageOf, inFunnelStage, labelOf,
 } from "./domain/stages.js";
@@ -695,13 +695,44 @@ export default function App({
   const messageCount = emailable.reduce(
     (n, c) => n + recipientsFor(columns, c.data).length, 0);
 
-  const generateEmails = () => {
+  /* Fills the script's merge into every recipient's linked message column
+     that is still empty — a column already holding text, typed by hand or
+     mapped in on import, is a finished draft for that one POC and is left
+     exactly as it is. Verticals with no message columns declared do nothing
+     here (every patch comes out empty), so this changes nothing for anyone
+     who hasn't set one up. */
+  const fillDrafts = async () => {
+    let filled = 0;
+    for (const c of emailable) {
+      const script = scriptFor(c);
+      if (!script.ready) continue;
+      const patch = {};
+      for (const r of recipientsFor(columns, c.data)) {
+        if (!r.msgColKey || String(c.data?.[r.msgColKey] ?? "").trim()) continue;
+        const ctx = { columns, data: c.data, vertical, org, recipient: r };
+        patch[r.msgColKey] = fillMerge(script.body, ctx);
+      }
+      if (!Object.keys(patch).length) continue;
+      try {
+        const res = await api.updateCompany(c.id, { data: patch });
+        merge(res.companies);
+        filled += Object.keys(patch).length;
+      } catch { /* one row's failure doesn't stop the rest */ }
+    }
+    if (filled) flash(`Generated ${filled} message${filled === 1 ? "" : "s"}`);
+  };
+
+  const generateEmails = async () => {
     if (!emailable.length && !sendMode) {
       flash("No rows in the funnel have anything in their email columns yet.");
       return;
     }
+    const turningOn = !sendMode;
     setSendMode(v => !v);
-    if (!sendMode) { setView("pipeline"); setLayout("list"); }
+    if (turningOn) {
+      setView("pipeline"); setLayout("list");
+      await fillDrafts();
+    }
   };
 
   const sendSingle = async (c, colKey, adv, subjectOverride, bodyOverride) => {
@@ -716,6 +747,13 @@ export default function App({
 
   const sendCell = guard(async (c, r, subject, body) => {
     const res = await sendSingle(c, r.colKey, false, subject, body);
+    /* Whatever this address actually sent becomes its draft from here on —
+       an edit made in the preview right before sending is exactly as much a
+       "finished draft" as one typed earlier or uploaded with the sheet. */
+    if (r.msgColKey && body !== (c.data?.[r.msgColKey] ?? "")) {
+      try { merge((await api.updateCompany(c.id, { data: { [r.msgColKey]: body } })).companies); }
+      catch { /* best-effort — the send already went through */ }
+    }
     flash(`Sent to ${r.email}`);
     return res;      // truthy on success, so the preview knows to close
   });
@@ -773,11 +811,22 @@ export default function App({
     : 150;
 
   const makeDataCol = (col) => ({
-    key: `d:${col.key}`, label: col.label, w: colWidth(col),
+    key: `d:${col.key}`, label: col.label, w: col.role === "message" ? 260 : colWidth(col),
     sortValue: c => String(c.data?.[col.key] ?? "").toLowerCase(),
     render: c => {
       const v = displayValue(col, c.data?.[col.key]);
       if (!v) return <span style={S.cellSub}>—</span>;
+      /* A generated or uploaded message runs to paragraphs — wrapping it in
+         full would blow the row out to the height of the longest email on
+         the board. Clamped to a few lines instead; Edit opens the whole
+         thing. Everything else still grows to fit, not an ellipsis. */
+      if (col.role === "message") {
+        return (
+          <span style={{ ...S.cellStrong, display: "-webkit-box", WebkitBoxOrient: "vertical",
+            WebkitLineClamp: 4, overflow: "hidden", overflowWrap: "anywhere",
+            lineHeight: 1.4 }}>{v}</span>
+        );
+      }
       /* Full value, always: long addresses and URLs wrap onto extra lines and
          the row grows to fit, rather than clipping behind an ellipsis. */
       return (

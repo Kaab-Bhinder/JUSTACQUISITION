@@ -22,7 +22,12 @@ export function SendPreview({ c, r, vertical, org, script, credsReady, onSend, o
      row's stage, or the first touch. What previews is what sends. */
   const ctx = { columns: vertical.columns, data: c.data, vertical, org, recipient: r };
   const previewSubject = fillMerge(script?.subject ?? vertical.subject ?? "", ctx);
-  const previewBody = fillMerge(script?.body ?? vertical.body ?? "", ctx);
+  /* This address may carry its own finished draft — typed by hand, or mapped
+     in on import — in the message column linked to it. That text opens here
+     exactly as it stands, never silently re-merged over; only an address
+     with nothing of its own falls back to a fresh merge of the script. */
+  const draft = r.msgColKey ? String(c.data?.[r.msgColKey] ?? "").trim() : "";
+  const previewBody = draft || fillMerge(script?.body ?? vertical.body ?? "", ctx);
   const scriptReady = !!body.trim() && (!!subject.trim() || script?.kind !== "script");
 
   useEffect(() => {

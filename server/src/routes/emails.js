@@ -141,7 +141,12 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
         const useSubject = (isFirstTouch && acct?.subject) ? acct.subject : subject;
 
         const ctx = { columns: v.columns, data: c.data, vertical: v, org, recipient: r };
-        const filled = fillMerge(useBody, ctx);
+        /* A linked message column that already holds text is a finished,
+           possibly hand-written or uploaded draft for this one address — it
+           goes out exactly as it reads, never re-merged over. Only the first
+           touch has one; a follow-up's body always comes from its own script. */
+        const savedDraft = (isFirstTouch && r.msgColKey) ? String(c.data?.[r.msgColKey] ?? "").trim() : "";
+        const filled = savedDraft || fillMerge(useBody, ctx);
         const isHtml = looksHtml(filled);
 
         /* Threading is follow-up logic, deliberately separate from a plain

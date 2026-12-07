@@ -43,11 +43,20 @@ export const COLUMN_TYPES = ["text", "longtext", "email", "phone", "url", "numbe
    presumes how many. Each email column instead carries a LINK: `linkTo`, the
    key of the column holding that person's name. Generating mail walks every
    email column with a value and greets each address with its linked column's
-   first name. The other roles stay singular. */
-export const ROLES = ["name", "email", "website", "notes"];
+   first name. The other roles stay singular.
+
+   `message` is repeatable too, for the same reason email is: a sheet with
+   several POCs — a CRO, a marketing VP — wants a different message per
+   address, not one shared script wearing different names. A message column
+   carries its own LINK, to the email column it is that person's draft for.
+   Generating emails fills whichever linked message column is still empty;
+   one that already holds text (typed, or uploaded with the sheet) is a
+   finished draft and is never overwritten. */
+export const ROLES = ["name", "email", "website", "notes", "message"];
 
 /* At most one column may claim these — two "name" columns would make "what is
-   this row called?" ambiguous. `email` is exempt: many is the point. */
+   this row called?" ambiguous. `email` and `message` are exempt: many is the
+   point. */
 export const UNIQUE_ROLES = ["name", "website", "notes"];
 
 export const MAX_COLUMNS = 40;
@@ -102,10 +111,11 @@ export function validateColumns(raw) {
       seenRole.set(role, label);
     }
 
-    /* The link from an email column to its person's name column. Carried as a
-       raw key here and checked against the finished list below, because the
-       column it points at may be declared later in the sheet. */
-    const linkTo = role === "email" ? keyify(c?.linkTo || "") : "";
+    /* The link: an email column points at its person's name column; a
+       message column points at the email column it is the draft for. Carried
+       as a raw key here and checked against the finished list below, because
+       the column it points at may be declared later in the sheet. */
+    const linkTo = (role === "email" || role === "message") ? keyify(c?.linkTo || "") : "";
     columns.push(linkTo ? { key, label, type, role, linkTo } : { key, label, type, role });
   }
 
@@ -134,6 +144,10 @@ export const emailColumns = (columns) =>
 export function recipientsFor(columns, data) {
   const out = [];
   const seen = new Set();
+  /* The message column (if any) that is this email column's own draft —
+     looked up once per email column rather than per recipient, since a
+     column's link doesn't change row to row. */
+  const msgColFor = (key) => (columns || []).find(m => m.role === "message" && m.linkTo === key);
   for (const col of emailColumns(columns)) {
     /* Extracted, not trusted — and ALL of them: a cell routinely carries two
        stacked addresses ("Name <a@x.co> b@y.co"), and each address-shaped
@@ -141,11 +155,12 @@ export function recipientsFor(columns, data) {
        same address appearing twice on a row counts once. */
     const cell = String((data || {})[col.key] ?? "");
     const name = col.linkTo ? String((data || {})[col.linkTo] ?? "").trim() : "";
+    const msgColKey = msgColFor(col.key)?.key || "";
     for (const m of cell.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) {
       const email = m[0].toLowerCase();
       if (seen.has(email)) continue;
       seen.add(email);
-      out.push({ email, name, colKey: col.key, colLabel: col.label });
+      out.push({ email, name, colKey: col.key, colLabel: col.label, msgColKey });
     }
   }
   return out;

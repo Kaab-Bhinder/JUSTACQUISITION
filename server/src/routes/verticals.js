@@ -327,6 +327,15 @@ verticals.post("/:id/sending-accounts", async (req, res, next) => {
     const pw = String(b.smtpPassword ?? "");
     const secret = pw ? seal(gmailish ? tidyAppPassword(pw) : pw) : "";
 
+    /* A second mailbox each sent copy is also IMAP-appended into — see
+       mail/smtp.js's archiveToSecondary. Always a Gmail-style app password,
+       since the field exists specifically for "also show up in my Gmail". */
+    const archiveUser = String(b.archiveUser ?? "").trim().toLowerCase();
+    if (archiveUser && !EMAIL_RE.test(archiveUser))
+      return res.status(400).json({ error: "That archive address doesn't look like an email address." });
+    const archivePw = String(b.archivePassword ?? "");
+    const archiveSecret = archivePw ? seal(tidyAppPassword(archivePw)) : "";
+
     const aliases = parseAliases(b.aliases);
     const activeAlias = String(b.activeAlias ?? "").trim().toLowerCase();
     if (activeAlias && !aliases.includes(activeAlias))
@@ -366,13 +375,14 @@ verticals.post("/:id/sending-accounts", async (req, res, next) => {
     const { rows } = await query(
       `INSERT INTO sending_accounts
          (vertical_id, label, smtp_user, smtp_secret, smtp_from, smtp_host, smtp_port,
-          aliases, active_alias, subject, body, daily_limit, enabled, position)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          aliases, active_alias, subject, body, daily_limit, enabled, position,
+          archive_user, archive_secret)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        RETURNING id`,
       [id, String(b.label ?? "").trim().slice(0, 60) || `Account ${nextPos + 1}`,
        user, secret, String(b.smtpFrom ?? "").trim().slice(0, 100), host, port,
        JSON.stringify(aliases), activeAlias, subject, script, dailyLimit,
-       enabled, nextPos]);
+       enabled, nextPos, archiveUser, archiveSecret]);
 
     res.status(201).json({ created: rows[0].id, accounts: await sendingAccountsFor(id) });
   } catch (e) { next(e); }
@@ -419,6 +429,17 @@ verticals.patch("/:id/sending-accounts/:said", async (req, res, next) => {
       if (pw) set("smtp_secret", seal(pw));
     }
     if (b.smtpFrom !== undefined) set("smtp_from", String(b.smtpFrom).trim().slice(0, 100));
+
+    if (b.archiveUser !== undefined) {
+      const archiveUser = String(b.archiveUser).trim().toLowerCase();
+      if (archiveUser && !EMAIL_RE.test(archiveUser))
+        return res.status(400).json({ error: "That archive address doesn't look like an email address." });
+      set("archive_user", archiveUser);
+      if (!archiveUser) set("archive_secret", "");
+    }
+    if (b.archivePassword !== undefined && String(b.archivePassword) !== "") {
+      set("archive_secret", seal(tidyAppPassword(b.archivePassword)));
+    }
 
     if (b.aliases !== undefined) set("aliases", JSON.stringify(parseAliases(b.aliases)));
     if (b.activeAlias !== undefined) {

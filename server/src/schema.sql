@@ -285,6 +285,14 @@ CREATE TABLE IF NOT EXISTS sending_accounts (
 );
 CREATE INDEX IF NOT EXISTS sending_accounts_vertical_idx ON sending_accounts (vertical_id, position, id);
 
+-- A second, independent mailbox each sent copy is also IMAP-appended into —
+-- typically a personal Gmail inbox someone actually reads, kept separate from
+-- whichever address technically does the sending (see mail/smtp.js,
+-- archiveToSecondary). Blank means nothing extra happens, same contract as
+-- smtp_user/smtp_secret above.
+ALTER TABLE sending_accounts ADD COLUMN IF NOT EXISTS archive_user TEXT NOT NULL DEFAULT '';
+ALTER TABLE sending_accounts ADD COLUMN IF NOT EXISTS archive_secret TEXT NOT NULL DEFAULT '';
+
 -- Every vertical that already has a working single account gets it carried
 -- over as "Account 1", so the old single-account path and the new
 -- multi-account one describe the same mailbox rather than two different

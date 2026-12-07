@@ -36,7 +36,6 @@ const blankAccount = () => ({
   smtpHost: "", smtpPort: "", aliasesText: "", activeAlias: "",
   subject: "", body: "", dailyLimit: 0, enabled: true,
   smtpConfigured: false, sentToday: 0,
-  archiveUser: "", archivePassword: "", archiveConfigured: false, _archiveOpen: false,
   _busy: false, _err: "", _verified: false, _testState: null, _testTo: "",
   _expanded: true, _scriptOpen: false,
 });
@@ -49,8 +48,6 @@ const fromServer = (a, clientId) => ({
   subject: a.subject || "", body: a.body || "",
   dailyLimit: a.dailyLimit || 0, enabled: a.enabled !== false,
   smtpConfigured: !!a.smtpConfigured, sentToday: a.sentToday || 0,
-  archiveUser: a.archiveUser || "", archivePassword: "", archiveConfigured: !!a.archiveConfigured,
-  _archiveOpen: !!a.archiveUser,
   _busy: false, _err: "", _verified: !!a.smtpConfigured, _testState: null, _testTo: "",
   _expanded: false, _scriptOpen: !!(a.subject || a.body),
 });
@@ -90,8 +87,6 @@ export function SendingAccountsPanel({ verticalId }) {
         aliases, activeAlias: aliases.includes(a.activeAlias) ? a.activeAlias : "",
         subject: a.subject, body: a.body,
         dailyLimit: Number(a.dailyLimit) || 0, enabled: a.enabled,
-        archiveUser: a.archiveUser,
-        ...(a.archivePassword ? { archivePassword: a.archivePassword } : {}),
       };
       const r = a.id
         ? await api.updateSendingAccount(verticalId, a.id, payload)
@@ -297,42 +292,6 @@ function AccountCard({ a, multi, onPatch, onSave, onRemove, onVerify, onSendTest
               <div style={S.auHint}>{a.sentToday} sent today · {Math.max(0, a.dailyLimit - a.sentToday)} left before round robin skips this account.</div>
             )}
           </Field>
-
-          {/* ---- also archive sent mail to a second (typically Gmail) inbox ----
-             Independent of whatever this account actually sends through: a
-             separate IMAP-append after the fact, so the account someone reads
-             mail from day to day shows copies without becoming the one that
-             has to do the sending (and inherit its deliverability risk). */}
-          <button type="button" className="chip" style={{ ...S.chip, fontSize: 12, marginBottom: a._archiveOpen ? 14 : 0 }}
-            onClick={() => onPatch({ _archiveOpen: !a._archiveOpen })}>
-            {a._archiveOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-            {" "}{a.archiveUser ? "Edit the Gmail inbox this also copies to" : "Also copy sent mail to a Gmail inbox (optional)"}
-          </button>
-          {a._archiveOpen && (
-            <>
-              <div style={{ ...S.auHint, marginBottom: 10 }}>
-                Leaves a copy of everything sent in this Gmail account's own Sent folder too —
-                useful when this isn't the address you actually read mail from day to day.
-                Needs its own app password (Google Account → Security → 2-Step Verification → App passwords).
-              </div>
-              <div style={{ display: "flex", gap: 10, marginBottom: 16 }}>
-                <div style={{ flex: 1 }}>
-                  <Field label="Gmail address to also copy sent mail to">
-                    <input style={S.input} value={a.archiveUser} type="email"
-                      placeholder="you@gmail.com"
-                      onChange={(e) => onPatch({ archiveUser: e.target.value })} />
-                  </Field>
-                </div>
-                <div style={{ flex: 1 }}>
-                  <Field label="Its app password">
-                    <input style={S.input} value={a.archivePassword} type="password"
-                      placeholder={a.archiveConfigured ? "••••••••  (saved — type to replace)" : "the 16-character app password"}
-                      onChange={(e) => onPatch({ archivePassword: e.target.value })} />
-                  </Field>
-                </div>
-              </div>
-            </>
-          )}
 
           {/* ---- per-account script override ---- */}
           <button type="button" className="chip" style={{ ...S.chip, fontSize: 12, marginBottom: a._scriptOpen ? 14 : 0 }}

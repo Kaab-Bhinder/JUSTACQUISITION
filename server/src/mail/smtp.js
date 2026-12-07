@@ -142,58 +142,37 @@ export async function send(vertical, { to, subject, text, html, inReplyTo, refer
       archiveSent(vertical, { from, to, subject, text, html, messageId: info.messageId, inReplyTo, references })
         .catch((e) => console.error(`[mail] sent copy not archived for ${address}: ${e?.message || e}`));
     }
-    /* A second, independent copy into a mailbox the account never actually
-       sent through — typically the personal Gmail inbox someone actually
-       reads, kept separate from whichever address does the sending so the
-       sending domain's own deliverability (SPF/DKIM alignment, no "via
-       gmail.com" annotation) is untouched. Runs regardless of whether the
-       primary account above is Gmail or not; it's a different mailbox. */
-    if (vertical.archiveUser) {
-      archiveToSecondary(vertical, { from, to, subject, text, html, messageId: info.messageId, inReplyTo, references })
-        .catch((e) => console.error(`[mail] sent copy not archived to ${vertical.archiveUser}: ${e?.message || e}`));
-    }
     return info;
   } catch (e) {
     throw new Error(friendly(e, vertical));
   }
 }
 
-/* Builds the same message a second time for IMAP-APPEND — not the exact bytes
-   nodemailer put on the wire, but the same headers and body, carrying the
-   same Message-ID, so a reply threads onto it correctly whichever copy the
-   owner opens. */
-const buildRaw = ({ from, to, subject, text, html, messageId, inReplyTo, references }) => new Promise((resolve, reject) => {
-  new MailComposer({
+/* Rebuilds the message that was just sent and IMAP-APPENDs it to the account's
+   own Sent folder. Not the exact bytes nodemailer put on the wire — same
+   headers and body, composed a second time — but it carries the same
+   Message-ID, so a reply still threads onto it correctly whichever copy the
+   owner opens. IMAP credentials are the same login that just authenticated
+   over SMTP; Private Email (and most hosts) answer both protocols on one
+   mailbox. imapHost assumes the SMTP host answers IMAP too, true for Private
+   Email — a host where that doesn't hold just fails here, archive-only. */
+async function archiveSent(vertical, { from, to, subject, text, html, messageId, inReplyTo, references }) {
+  const user = String(vertical.smtpUser || "").trim();
+  const pass = open(vertical.smtpSecret);
+  if (!user || !pass) return;
+
+  const composer = new MailComposer({
     from, to, subject, text,
     ...(html ? { html } : {}),
     messageId,
     ...(inReplyTo ? { inReplyTo } : {}),
     ...(references ? { references } : {}),
     date: new Date(),
-  }).compile().build((e, message) => (e ? reject(e) : resolve(message)));
-});
-
-/* IMAP-APPENDs the message to the account's own Sent folder. IMAP credentials
-   are the same login that just authenticated over SMTP; Private Email (and
-   most hosts) answer both protocols on one mailbox. imapHost assumes the SMTP
-   host answers IMAP too, true for Private Email — a host where that doesn't
-   hold just fails here, archive-only. */
-async function archiveSent(vertical, msg) {
-  const user = String(vertical.smtpUser || "").trim();
-  const pass = open(vertical.smtpSecret);
-  if (!user || !pass) return;
-  await appendSent({ user, pass, imapHost: hostFor(vertical) }, await buildRaw(msg));
-}
-
-/* Same idea, a different mailbox: a Gmail (or Workspace) inbox someone set up
-   as a Send-As alias for this address, so "sent through X, also visible in my
-   own Gmail" is a settings field rather than a workflow change. Always Gmail's
-   own IMAP host — this field exists specifically for that case. */
-async function archiveToSecondary(vertical, msg) {
-  const user = String(vertical.archiveUser || "").trim();
-  const pass = open(vertical.archiveSecret);
-  if (!user || !pass) return;
-  await appendSent({ user, pass, imapHost: "imap.gmail.com" }, await buildRaw(msg));
+  });
+  const raw = await new Promise((resolve, reject) => {
+    composer.compile().build((e, message) => (e ? reject(e) : resolve(message)));
+  });
+  await appendSent({ user, pass, imapHost: hostFor(vertical) }, raw);
 }
 
 /* ----------------------------------------------------------------------

@@ -5,17 +5,28 @@ import { today, daysBetween, fmtDate } from "../domain/dates.js";
 import { LinkChips } from "./LinkChips.jsx";
 import { linksFor } from "../domain/links.js";
 
+/* First letter of the first two real words — "Acme Corp" → "AC", "Hale &
+   Stone LLC" → "HS" (the bare "&" isn't a word). A single word, or none
+   usable, falls back gracefully. A quiet visual anchor per row, not an
+   identity. */
+const initialsOf = (name) => String(name ?? "").trim()
+  .split(/\s+/).filter(w => /[\p{L}\p{N}]/u.test(w)).slice(0, 2)
+  .map(w => w.match(/[\p{L}\p{N}]/u)[0]).join("").toUpperCase() || "?";
+
 export function CompanyCell({ c }) {
   /* The chips replace the URL line rather than joining it — one row is one
      line tall, and a company with both a site and a LinkedIn would otherwise
      be twice the height of one with neither. */
   const links = linksFor(c);
   return (
-    <div>
-      <div style={S.cellName}>{c.name}</div>
-      {links.length
-        ? <LinkChips c={c} size="sm" style={{ marginTop: 4 }} />
-        : <div style={S.cellSub}>—</div>}
+    <div style={S.cellRow}>
+      <span style={S.avatar} aria-hidden="true">{initialsOf(c.name)}</span>
+      <div style={{ minWidth: 0 }}>
+        <div style={S.cellName}>{c.name}</div>
+        {links.length
+          ? <LinkChips c={c} size="sm" style={{ marginTop: 4 }} />
+          : <div style={S.cellSub}>—</div>}
+      </div>
     </div>
   );
 }

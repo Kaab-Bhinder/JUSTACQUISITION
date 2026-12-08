@@ -85,16 +85,19 @@ export const S = {
 
   tableWrap: { flex: "1 1 auto", minHeight: 0, overflow: "auto", background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 16, boxShadow: "var(--shadow-1)" },
   table: { width: "100%", borderCollapse: "collapse", tableLayout: "fixed", minWidth: 900 },
-  th: { position: "sticky", top: 0, zIndex: 2, background: "var(--surface-2)", borderBottom: "1px solid var(--line)", padding: "11px 14px", fontSize: 11.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.7, color: "var(--faint)", userSelect: "none", whiteSpace: "nowrap" },
-  thCheck: { padding: "11px 0 11px 15px" },
+  th: { position: "sticky", top: 0, zIndex: 2, background: "var(--surface-2)", borderBottom: "1px solid var(--line)", padding: "13px 16px", fontSize: 11.5, fontWeight: 800, textTransform: "uppercase", letterSpacing: 0.7, color: "var(--faint)", userSelect: "none", whiteSpace: "nowrap" },
+  thCheck: { padding: "13px 0 13px 16px" },
   thInner: { display: "flex", alignItems: "center", gap: 5 },
   tr: { borderBottom: "1px solid var(--line-soft)", cursor: "pointer", transition: "background .12s" },
   trOn: { background: "var(--accent-soft)" },
-  td: { padding: "13px 14px", verticalAlign: "middle", overflow: "hidden", fontSize: 14 },
-  tdCheck: { padding: "11px 0 11px 15px" },
+  td: { padding: "16px", verticalAlign: "middle", overflow: "hidden", fontSize: 14 },
+  tdCheck: { padding: "16px 0 16px 16px" },
   check: { width: 15, height: 15, accentColor: "var(--accent-fill)", cursor: "pointer", margin: 0, flexShrink: 0 },
 
-  cellName: { fontSize: 15, fontWeight: 700, letterSpacing: -0.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+  cellRow: { display: "flex", alignItems: "center", gap: 11, minWidth: 0 },
+  avatar: { width: 32, height: 32, borderRadius: 10, flexShrink: 0, display: "grid", placeItems: "center",
+    fontSize: 13, fontWeight: 800, background: "var(--accent-soft)", color: "var(--accent)" },
+  cellName: { fontSize: 14.5, fontWeight: 700, letterSpacing: -0.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
   cellStrong: { fontSize: 14.2, fontWeight: 600, color: "var(--ink-2)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   cellSub: { fontSize: 12.8, color: "var(--faint)", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   cellMono: { fontSize: 13.8, fontWeight: 600, color: "var(--ink-2)" },
@@ -127,7 +130,10 @@ export const S = {
      The label is the word, never the URL, so the width is fixed and a
      sixty-character LinkedIn address can't push anything off the panel. */
   linkRow: { display: "flex", gap: 7, flexWrap: "wrap", marginTop: 10 },
-  linkChip: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--accent)", background: "var(--accent-soft)", border: "1px solid transparent", padding: "6px 10px", borderRadius: 8, textDecoration: "none", whiteSpace: "nowrap", transition: "background .14s, color .14s, border-color .14s" },
+  /* Neutral, not the brand accent: this repeats once per row, and reserving
+     the accent for the stage colour and for actual buttons is what keeps
+     either one meaning something. Hovers to the accent to stay a link. */
+  linkChip: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: "var(--mute)", background: "var(--surface-3)", border: "1px solid transparent", padding: "6px 10px", borderRadius: 8, textDecoration: "none", whiteSpace: "nowrap", transition: "background .14s, color .14s, border-color .14s" },
   linkChipSm: { fontSize: 11, padding: "3px 7px", borderRadius: 6, gap: 4 },
   linkChipOut: { opacity: 0.55 },
   drawerBody: { flex: 1, overflow: "auto", padding: "22px 26px" },
@@ -151,6 +157,7 @@ export const S = {
   actWin: { flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 7, background: "var(--good)", color: "var(--on-good)", border: "none", padding: "11px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT },
 
   input: { width: "100%", padding: "11px 13px", border: "1px solid var(--line-soft)", borderRadius: 10, fontSize: 14.5, fontFamily: FONT, outline: "none", color: "var(--ink)", background: "var(--surface-2)", boxSizing: "border-box", transition: "border-color .14s, background .14s" },
+  stageSelect: { padding: "8px 10px", fontSize: 13, fontWeight: 700 },
   fieldLabel: { display: "block", fontSize: 12.5, fontWeight: 700, color: "var(--ink-2)", marginBottom: 7 },
   formContact: { background: "var(--surface-2)", border: "1px solid var(--line)", borderRadius: 12, padding: 13, marginBottom: 10 },
   addContactBtn: { display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "1px dashed var(--line)", color: "var(--mute)", padding: "10px", borderRadius: 10, fontSize: 12.5, fontWeight: 600, cursor: "pointer", width: "100%", justifyContent: "center", fontFamily: FONT, marginBottom: 18 },

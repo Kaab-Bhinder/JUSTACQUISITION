@@ -910,10 +910,18 @@ export default function App({
     sortValue: c => FUNNEL.indexOf(c.stage),
     render: c => {
       const known = stages.some(s => s.id === c.stage);
+      const current = stages.find(s => s.id === c.stage);
+      /* Colored by the stage it names — the same accent the sidebar dot and
+         the board column already use for it, so a stage reads at a glance
+         down the column instead of as uniform plain text. A lead sitting in
+         a legacy, un-mapped state keeps the plain input look. */
+      const tint = current
+        ? { borderColor: `${current.accent}55`, background: `${current.accent}14`, color: current.accent }
+        : {};
       return (
         <select
           value={known ? c.stage : ""}
-          style={{ ...S.input, padding: "8px 10px", fontSize: 13.5, width: "100%" }}
+          style={{ ...S.input, ...S.stageSelect, ...tint }}
           aria-label={`Stage of ${c.name}`}
           onClick={e => e.stopPropagation()}
           onChange={e => setStageTo(c, e.target.value)}>

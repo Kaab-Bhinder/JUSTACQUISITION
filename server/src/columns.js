@@ -203,7 +203,12 @@ export function cleanValue(col, v) {
   const s = typeof v === "string" ? v.trim() : String(v).trim();
   if (!s) return "";
   if (col.type === "email") return s.toLowerCase();
-  if (col.type === "url") return cleanWeb(s);
+  /* Stripping the scheme and www. is a WEBSITE-role thing — it's what lets
+     "https://acme.com" and "acme.com/" dedupe as the same site (project(),
+     below). A LinkedIn profile or any other url-typed column isn't deduped
+     against anything, so the same strip there only throws the real link
+     away; it keeps its scheme, just trimmed of a trailing slash. */
+  if (col.type === "url") return col.role === "website" ? cleanWeb(s) : s.replace(/\/+$/, "");
   return s;
 }
 

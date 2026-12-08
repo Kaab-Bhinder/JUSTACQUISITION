@@ -148,8 +148,18 @@ const JUNK = new Set(["-", "--", "—", "–", ".", "n/a", "na", "n.a.", "none",
 
 const EMAIL_RX = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 
-export const cleanCell = (raw, type) => {
-  let s = String(raw ?? "").replace(/\s+/g, " ").trim();
+export const cleanCell = (raw, type, role) => {
+  /* \s+ -> " " is right for a name or a phone number — a stray Alt+Enter
+     in the sheet shouldn't survive. A message or subject draft is the
+     opposite: its paragraph breaks ARE the content, and collapsing them
+     into one run-on line is exactly the "came back different" bug a
+     round-trip test exists to catch. Those columns keep their newlines,
+     normalizing only the horizontal whitespace on each line. */
+  const multiline = type === "longtext" || role === "message" || role === "subject";
+  let s = multiline
+    ? String(raw ?? "").replace(/\r\n?/g, "\n")
+      .split("\n").map((l) => l.replace(/[^\S\n]+/g, " ").trim()).join("\n").trim()
+    : String(raw ?? "").replace(/\s+/g, " ").trim();
   if (!s || JUNK.has(s.toLowerCase())) return "";
   if (type === "email") {
     /* Keep every address the cell carries — cells routinely stack two — in
@@ -159,8 +169,15 @@ export const cleanCell = (raw, type) => {
     return all.join(", ");
   }
   if (type === "url") {
+    /* cleanWeb strips https:// and www. — exactly what a WEBSITE column
+       wants, so "https://acme.com" and "acme.com/" dedupe as one site. A
+       LinkedIn profile or any other url-typed column isn't deduped against
+       anything; stripping its scheme there only throws the real link away.
+       Validate with cleanWeb's normalized form, but keep the real string —
+       tracking params and a trailing slash are still noise either way. */
     const w = cleanWeb(s);
-    return /[a-z0-9][a-z0-9-]*\.[a-z]{2,}/i.test(w) ? w : "";
+    if (!/[a-z0-9][a-z0-9-]*\.[a-z]{2,}/i.test(w)) return "";
+    return stripTracking(s).replace(/\/+$/, "");
   }
   return s;
 };
@@ -193,7 +210,7 @@ export const buildImport = (rows, map, existing, stages, columns) => {
     for (const c of columns || []) {
       const idx = map[c.key];
       if (idx < 0) continue;
-      const v = cleanCell(r[idx], c.type);
+      const v = cleanCell(r[idx], c.type, c.role);
       if (v) data[c.key] = v;
     }
 

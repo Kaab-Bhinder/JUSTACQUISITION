@@ -1033,7 +1033,11 @@ export default function App({
     const row = {};
     for (const col of columns) {
       if (col.role === "name") { row[col.label] = c.name; continue; }
-      row[col.label] = displayValue(col, c.data?.[col.key]) || "";
+      /* displayValue trims a URL's https:// / www. for the on-screen chip —
+         a presentation shortcut, not what the sheet actually holds. Export
+         is the file people re-import or hand off, so it carries the real
+         stored value verbatim. */
+      row[col.label] = String(c.data?.[col.key] ?? "");
     }
     row.Stage = labelOf(c.stage, stages);
     return row;

@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import {
   Plus, Search, ChevronRight, CheckCircle2, TrendingUp,
-  Trash2, List, LayoutGrid, Sun, Moon, Upload, Send,
+  Trash2, List, LayoutGrid, Sun, Moon, Upload, Send, Eye,
   Inbox, Reply, ChevronLeft, SlidersHorizontal, Layers,
   Check, AlertTriangle, Square, Settings2, LayoutDashboard,
 } from "lucide-react";
@@ -15,7 +15,7 @@ import { OrgForm } from "./components/OrgForm.jsx";
 import { OrgMark } from "./components/OrgMark.jsx";
 import { ExportMenu } from "./components/ExportMenu.jsx";
 
-import { emptyRow, byRole, displayValue, recipientsFor, emailColumns, fillMerge } from "./domain/columns.js";
+import { emptyRow, byRole, displayValue, recipientsFor, fillMerge } from "./domain/columns.js";
 import {
   StageCtx, DEFAULT_STAGES, stageOf, inFunnelStage, labelOf,
 } from "./domain/stages.js";
@@ -707,6 +707,20 @@ export default function App({
   const recipientReady = (c, r, script) =>
     script.ready || (script.kind === "script" && recipientDraftComplete(c, r));
 
+  /* A quick way to drop a column right from the board, instead of a trip
+     into Vertical settings. Irreversible — it clears that column's data off
+     every lead — so it confirms first. The server is the one guard that
+     matters (it refuses to leave the vertical without its name or last
+     email column, or heal a dangling linkTo left pointing at what's gone);
+     whatever it says comes back through `guard` as a flash. */
+  const deleteColumn = guard(async (col) => {
+    if (!window.confirm(
+      `Delete the "${col.label}" column? This clears its data from every lead — not reversible.`)) return;
+    const res = await api.updateVertical(vertical.id, { columns: columns.filter(c => c.key !== col.key) });
+    setVertical(res.vertical);
+    flash(`Deleted "${col.label}"`);
+  });
+
   const inFunnelAll = companies.filter(c => inFunnelStage(c, stages));
   const emailable = inFunnelAll.filter(c => recipientsFor(columns, c.data).length > 0);
   const messageCount = emailable.reduce(
@@ -780,6 +794,16 @@ export default function App({
     return res;      // truthy on success, so the preview knows to close
   });
 
+  /* The board's direct Send button — no modal, no edit step. Exactly what
+     the bulk queue already does per recipient: the vertical/stage script as
+     the baseline, with the server's own draft priority swapping in this
+     address's saved message and subject when it has one. Preview is the
+     button for reading it first; this one is for when you already trust it. */
+  const sendCellDirect = guard(async (c, r) => {
+    await sendSingle(c, r.colKey, false);
+    flash(`Sent to ${r.email}`);
+  });
+
   const runBulk = async (queue) => {
     /* Row-major over the chosen slice, advance once per company per run. */
     const jobs = [];
@@ -832,10 +856,66 @@ export default function App({
     : col.type === "phone" || col.type === "date" || col.type === "number" ? 130
     : 150;
 
+  /* An address column's own cell carries its send controls in send mode —
+     no separate "Send · Email N" column standing apart from the address it
+     sends to. One block per address the cell carries (a cell routinely
+     stacks two): the address, then Sent, a disabled Send, or a Preview/Send
+     pair, exactly as readiness and sent-state resolve per recipient. */
+  const renderEmailSend = (col, c) => {
+    const rs = recipientsFor(columns, c.data).filter(r => r.colKey === col.key);
+    if (!rs.length) return <span style={S.cellSub}>—</span>;
+    const script = scriptFor(c);
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+        {rs.map(r => (
+          <div key={r.email} style={{ display: "flex", flexDirection: "column", gap: 4,
+            alignItems: "flex-start" }}>
+            <span style={{ ...S.cellMono, fontSize: 12.5 }}>{r.email}</span>
+            {sentKind(c, r.email, script.kind) ? (
+              <span style={{ ...S.duePill, background: "var(--good-soft)", color: "var(--good)" }}
+                title={`${script.label} already sent to ${r.email}`}>
+                <Check size={11} /> Sent
+              </span>
+            ) : !recipientReady(c, r, script) ? (
+              <button className="row-btn" style={{ ...S.rowBtn, opacity: 0.55 }} disabled
+                title={`Write the ${script.label} script in Vertical settings → Email script first, or give this address its own message and subject`}>
+                <Send size={11} /> {script.kind === "script" ? "Send" : script.label}
+              </button>
+            ) : (
+              <div style={{ display: "flex", gap: 4 }}>
+                <button className="row-btn" style={S.rowBtn} disabled={!!bulk}
+                  title={`Read the generated ${script.label} email for ${r.email} before sending`}
+                  onClick={stop(() => setSendPreview({ c, r }))}>
+                  <Eye size={11} /> Preview
+                </button>
+                <button className="row-btn" style={S.rowBtn} disabled={!!bulk}
+                  title={`Send the generated ${script.label} email to ${r.email} now`}
+                  onClick={stop(() => sendCellDirect(c, r))}>
+                  <Send size={11} /> Send
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  };
+
   const makeDataCol = (col) => ({
-    key: `d:${col.key}`, label: col.label, w: col.role === "message" ? 260 : colWidth(col),
-    sortValue: c => String(c.data?.[col.key] ?? "").toLowerCase(),
+    key: `d:${col.key}`, label: col.label,
+    w: col.role === "message" ? 260 : col.role === "email" && sendMode ? 230 : colWidth(col),
+    onDelete: () => deleteColumn(col),
+    sortValue: c => {
+      if (col.role === "email" && sendMode) {
+        const rs = recipientsFor(columns, c.data).filter(r => r.colKey === col.key);
+        if (!rs.length) return 2;
+        const script = scriptFor(c);
+        return rs.some(r => !sentKind(c, r.email, script.kind)) ? 0 : 1;   // unsent first
+      }
+      return String(c.data?.[col.key] ?? "").toLowerCase();
+    },
     render: c => {
+      if (col.role === "email" && sendMode) return renderEmailSend(col, c);
       const v = displayValue(col, c.data?.[col.key]);
       if (!v) return <span style={S.cellSub}>—</span>;
       /* A generated or uploaded message runs to paragraphs — wrapping it in
@@ -863,61 +943,6 @@ export default function App({
 
   /* The full sheet: every declared column, board-wide. */
   const allDataCols = columns.filter(c => c.role !== "name").map(makeDataCol);
-
-  /* The send-mode columns: one per declared email column. A cell is the send
-     state of exactly one address of one row — button, Sent tag, or a dash
-     when that column is empty on this row. */
-  const sendCols = !sendMode ? [] : emailColumns(columns).map(col => ({
-    key: `send:${col.key}`, label: `Send · ${col.label}`, w: 150,
-    sortValue: c => {
-      const rs = recipientsFor(columns, c.data).filter(r => r.colKey === col.key);
-      if (!rs.length) return 2;
-      const script = scriptFor(c);
-      return rs.some(r => !sentKind(c, r.email, script.kind)) ? 0 : 1;   // unsent first
-    },
-    render: c => {
-      /* One control PER ADDRESS the cell carries — cells routinely stack
-         two, and each address has its own sent-state per script. */
-      const rs = recipientsFor(columns, c.data).filter(r => r.colKey === col.key);
-      if (!rs.length) return <span style={S.cellSub}>—</span>;
-      const script = scriptFor(c);
-      const many = rs.length > 1;
-      return (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4,
-          alignItems: "flex-start" }}>
-          {rs.map(r => {
-            const shortAddr = r.email.split("@")[0].slice(0, 14);
-            if (sentKind(c, r.email, script.kind))
-              return (
-                <span key={r.email} style={{ ...S.duePill, background: "var(--good-soft)",
-                  color: "var(--good)" }}
-                  title={`${script.label} already sent to ${r.email}`}>
-                  <Check size={11} /> Sent{many ? ` · ${shortAddr}` : ""}
-                </span>
-              );
-            if (!recipientReady(c, r, script))
-              return (
-                <button key={r.email} className="row-btn"
-                  style={{ ...S.rowBtn, opacity: 0.55 }} disabled
-                  title={`Write the ${script.label} script in Vertical settings → Email script first`}>
-                  <Send size={11} /> {script.kind === "script" ? "Send" : script.label}
-                </button>
-              );
-            return (
-              <button key={r.email} className="row-btn" style={S.rowBtn}
-                disabled={!!bulk}
-                title={`Read the generated ${script.label} email for ${r.email}, then send it`}
-                onClick={stop(() => setSendPreview({ c, r }))}>
-                <Send size={11} />
-                {many ? shortAddr
-                  : script.kind === "script" ? "Send" : script.label}
-              </button>
-            );
-          })}
-        </div>
-      );
-    },
-  }));
 
   /* The stage as a dropdown on every row: the vertical's own stages, nothing
      else — the pipeline the user built IS the complete set of places a lead
@@ -998,7 +1023,6 @@ export default function App({
        competing buttons. */
     colCompany, colStageSelect, colContacted,
     ...allDataCols,
-    ...sendCols,
     /* Just Edit and delete. Sending lives in the Send cells (send mode) and
        the bulk bar; a custom one-off message lives in the lead's drawer —
        a per-row Email button on top of those was noise, twice questioned. */

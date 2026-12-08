@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpDown } from "lucide-react";
+import { ArrowUpDown, Trash2 } from "lucide-react";
 import { S } from "../theme.js";
 import { useStages, nextDue } from "../domain/stages.js";
 import { today, daysBetween } from "../domain/dates.js";
@@ -123,6 +123,21 @@ export function DataTable({
                     color: sort.key === c.key ? "var(--accent)" : "inherit",
                     transform: sort.key === c.key && sort.dir === "desc" ? "rotate(180deg)" : "none",
                   }} />}
+                  {/* A quick way to drop a column right from the board, instead
+                      of a trip into Vertical settings. Only columns that opt in
+                      (the sheet's own declared columns, never Name/Stage/
+                      Contacted/Actions) carry this. */}
+                  {c.onDelete && (
+                    <button type="button" aria-label={`Delete the ${c.label} column`}
+                      title={`Delete the ${c.label} column`}
+                      onClick={e => { e.stopPropagation(); c.onDelete(); }}
+                      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center",
+                        width: 18, height: 18, marginLeft: 2, borderRadius: 4, border: "none",
+                        background: "transparent", color: "var(--faint)", cursor: "pointer",
+                        flexShrink: 0 }}>
+                      <Trash2 size={11} />
+                    </button>
+                  )}
                 </span>
                 {/* the Excel edge: drag to resize, double-click to reset */}
                 {widthKey && (

@@ -180,6 +180,12 @@ export const sendEmails = ({ ids, subject, body, advance: adv, colKey, kind }) =
   post("/emails/send", { ids, subject, body, advance: adv, colKey, kind }, inVertical);
 export const previewEmails = ({ ids, subject, body }) =>
   post("/emails/preview", { ids, subject, body }, inVertical);
+/* Same endpoint a real send hits, same merge, same account pick — just
+   short-circuited server-side before anything goes out or gets written. The
+   one send preview that can show the resolved account and its signature,
+   because it's the one send preview that doesn't guess at either. */
+export const sendPreviewOne = ({ ids, subject, body, colKey, kind }) =>
+  post("/emails/send", { ids, subject, body, colKey, kind, preview: true }, inVertical);
 export const markEmailed = (ids) => post("/emails/mark-sent", { ids }, inVertical);
 export const adoptHistory = (ids) =>
   post("/emails/adopt-history", { ids }, { ...inVertical, timeoutMs: 180000 });

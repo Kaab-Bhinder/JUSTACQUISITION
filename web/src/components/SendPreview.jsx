@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Send, X } from "lucide-react";
+import * as api from "../api.js";
 import { S } from "../theme.js";
 import { fillMerge, sendAddress } from "../domain/columns.js";
 import { RichText } from "./RichText.jsx";
@@ -17,6 +18,7 @@ export function SendPreview({ c, r, vertical, org, script, credsReady, onSend, o
   const [busy, setBusy] = useState(false);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
+  const [account, setAccount] = useState(null);   // { label, from } once the dry run resolves
 
   /* `script` is stage-resolved by the board: the follow-up linked to this
      row's stage, or the first touch. What previews is what sends. */
@@ -36,6 +38,31 @@ export function SendPreview({ c, r, vertical, org, script, credsReady, onSend, o
     setSubject(previewSubject);
     setBody(previewBody);
   }, [previewSubject, previewBody]);
+
+  /* The merge above is instant but blind to two things only the server
+     knows: which account the round robin will actually hand this recipient,
+     and that account's own signature. A dry run through the real send route
+     resolves both — same merge, same draft priority, same account pick,
+     just stopped short of smtpSend and of writing anything — so what shows
+     here is what goes out, sender and signature included. Quiet on
+     failure: this only enriches the preview, it never blocks sending. Only
+     replaces subject/body if the human hasn't already started editing. */
+  useEffect(() => {
+    if (!credsReady) { setAccount(null); return; }
+    let alive = true;
+    api.sendPreviewOne({
+      ids: [c.id], subject: previewSubject, body: previewBody,
+      colKey: r.colKey, kind: script?.kind,
+    }).then((res) => {
+      if (!alive) return;
+      const p = (res.previews || [])[0];
+      if (!p) return;
+      setAccount(p.account || null);
+      setSubject((s) => (s === previewSubject ? p.subject : s));
+      setBody((b) => (b === previewBody ? p.body : b));
+    }).catch(() => { /* preview enrichment only — the plain merge above still shows */ });
+    return () => { alive = false; };
+  }, [c.id, r.colKey, script?.kind, credsReady, previewSubject, previewBody]);
 
   const send = async () => {
     if (busy) return;
@@ -64,7 +91,9 @@ export function SendPreview({ c, r, vertical, org, script, credsReady, onSend, o
           <div style={S.composerTo}>
             <span style={S.toLabel}>From</span>
             <span style={S.toValue}>
-              {vertical.smtpFrom ? `${vertical.smtpFrom} · ` : ""}{sendAddress(vertical) || "not set"}
+              {account
+                ? `${account.label ? `${account.label} · ` : ""}${account.from || "not set"}`
+                : `${vertical.smtpFrom ? `${vertical.smtpFrom} · ` : ""}${sendAddress(vertical) || "not set"}`}
             </span>
           </div>
           <div style={S.composerTo}>

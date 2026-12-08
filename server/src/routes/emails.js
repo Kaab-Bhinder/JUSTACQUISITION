@@ -60,6 +60,12 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
        column they sit in, so "send Email 2 for this row" sends exactly that
        one address. Absent, every filled email column sends. */
     const colKey = String(req.body?.colKey || "").trim();
+    /* A dry run through this exact code path, not a separate guess at it:
+       every merge, every draft-priority rule, the account round robin picks
+       and the signature it carries — resolved exactly as a real send would,
+       just short-circuited before smtpSend and before anything is written.
+       What previews is what sends, account and signature included. */
+    const previewOnly = !!req.body?.preview;
     /* Which script this send is — '' / 'script' = first touch, 'fu1'/'fu2' =
        follow-ups. Recorded on every message: it is what makes sent-state
        per-script, so a follow-up can go to an address the first touch
@@ -107,7 +113,7 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
     /* One message per email a row carries, each greeted by the name its
        column is linked to — a row with three filled email columns sends
        three personalised messages. */
-    const sent = [], failed = [], skipped = [];
+    const sent = [], failed = [], skipped = [], previews = [];
     const advanced = new Set();
     let dead = false;
     for (const c of targets) {
@@ -248,6 +254,15 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
             `border-left:1px #ccc solid;padding-left:1ex">${prevHtml}</blockquote></div>`;
         }
 
+        if (previewOnly) {
+          previews.push({
+            id: c.id, name: c.name, to: r.email, toName: r.name, column: r.colLabel,
+            subject: subj, body: finalHtml || finalText, isHtml: !!finalHtml,
+            account: { label: acct?.label || "", from: fromAddressFor(acct || v) },
+          });
+          continue;
+        }
+
         const draft = {
           to: r.email,
           subject: subj,
@@ -350,6 +365,15 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
           if (!acct && /refused that sign-in|app password/i.test(e.message)) { dead = true; break; }
         }
       }
+    }
+
+    if (previewOnly) {
+      if (!previews.length) {
+        const why = failed[0]?.why ||
+          (skipped.length ? "None of those companies have an email address." : "Nobody to preview.");
+        return res.status(400).json({ error: why, failed, skipped });
+      }
+      return res.json({ previews, failed, skipped });
     }
 
     if (!sent.length) {

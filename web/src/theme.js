@@ -246,6 +246,11 @@ export const S = {
   btnGhost: { display: "flex", alignItems: "center", gap: 6, background: "transparent", color: "var(--mute)", border: "1px solid var(--line)", padding: "11px 15px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT },
   btnFill: { display: "flex", alignItems: "center", gap: 7, background: "var(--accent-fill)", color: "var(--on-accent)", border: "none", padding: "11px 17px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: FONT },
 
+  /* ---- a small dropdown menu off a button, e.g. "Download" --------------- */
+  menuWrap: { position: "relative", display: "inline-flex" },
+  menuPanel: { position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 30, minWidth: 180, background: "var(--surface)", border: "1px solid var(--line)", borderRadius: 12, boxShadow: "var(--shadow-2)", padding: 6, display: "flex", flexDirection: "column", gap: 2 },
+  menuItem: { display: "flex", alignItems: "center", gap: 9, background: "transparent", border: "none", color: "var(--ink)", padding: "9px 10px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: FONT, textAlign: "left", width: "100%" },
+
   drop: { display: "flex", flexDirection: "column", alignItems: "center", gap: 9, border: "2px dashed var(--line)", borderRadius: 16, padding: "38px 24px", cursor: "pointer", textAlign: "center", background: "var(--surface-2)", transition: "all .16s" },
   dropOn: { borderColor: "var(--accent-fill)", background: "var(--accent-soft)" },
   dropTitle: { fontSize: 14.5, fontWeight: 700, marginTop: 4 },
@@ -768,6 +773,7 @@ export const CSS = `
   .d-next:hover { background: var(--accent-fill); color: var(--on-accent); }
   .d-remove:hover { filter: brightness(1.06); }
   .btn-ghost:hover { border-color: var(--accent-fill); color: var(--ink); }
+  .menu-item:hover { background: var(--accent-soft); color: var(--accent); }
 
   /* The Gmail hand-off links are real anchors so no popup blocker can eat
      them, which means undoing the browser's link styling. */

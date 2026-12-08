@@ -5,11 +5,15 @@ import {
   Inbox, Reply, ChevronLeft, SlidersHorizontal, Layers,
   Check, AlertTriangle, Square, Settings2, LayoutDashboard,
 } from "lucide-react";
+import * as XLSX from "xlsx";
+import { jsPDF } from "jspdf";
+import autoTable from "jspdf-autotable";
 
 import * as api from "./api.js";
 import { S, CSS, orgVars } from "./theme.js";
 import { OrgForm } from "./components/OrgForm.jsx";
 import { OrgMark } from "./components/OrgMark.jsx";
+import { ExportMenu } from "./components/ExportMenu.jsx";
 
 import { emptyRow, byRole, displayValue, recipientsFor, emailColumns, fillMerge } from "./domain/columns.js";
 import {
@@ -1001,6 +1005,67 @@ export default function App({
     stageFilter === "all" ? filtered : filtered.filter(c => c.stage === stageFilter),
     pipelineCols);
 
+  /* ---- export ----
+     Exactly the rows on screen — whatever the search box and the stage
+     filter have narrowed the board to — in the sheet's own column order,
+     plus Stage. A long message column reads in full here; there's no row
+     height to protect once it's off the board. */
+  const exportFilename = () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const base = (vertical.slug || vertical.name || "leads").replace(/[^a-z0-9-]+/gi, "-");
+    return `${base}-${stageFilter === "all" ? "all" : stageFilter}-${stamp}`;
+  };
+
+  const exportRows = () => pipeRows.map(c => {
+    const row = {};
+    for (const col of columns) {
+      if (col.role === "name") { row[col.label] = c.name; continue; }
+      row[col.label] = displayValue(col, c.data?.[col.key]) || "";
+    }
+    row.Stage = labelOf(c.stage, stages);
+    return row;
+  });
+
+  const downloadBlob = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportCsv = () => {
+    const rows = exportRows();
+    if (!rows.length) { flash("Nothing to download in this view."); return; }
+    const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
+    downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8;" }), `${exportFilename()}.csv`);
+  };
+
+  const exportXlsx = () => {
+    const rows = exportRows();
+    if (!rows.length) { flash("Nothing to download in this view."); return; }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Leads");
+    XLSX.writeFile(wb, `${exportFilename()}.xlsx`);
+  };
+
+  const exportPdf = () => {
+    const rows = exportRows();
+    if (!rows.length) { flash("Nothing to download in this view."); return; }
+    const head = Object.keys(rows[0]);
+    const doc = new jsPDF({ orientation: "landscape" });
+    doc.setFontSize(13);
+    doc.text(`${vertical.name} — ${stageFilter === "all" ? "All leads" : labelOf(stageFilter, stages)}`, 14, 14);
+    autoTable(doc, {
+      startY: 20,
+      head: [head],
+      body: rows.map(r => head.map(h => r[h])),
+      styles: { fontSize: 8, cellPadding: 3 },
+      headStyles: { fillColor: [40, 40, 40] },
+    });
+    doc.save(`${exportFilename()}.pdf`);
+  };
+
   /* The bulk queue IS the table: same order, same stage filter — so a range
      of "#1 to #10" means exactly the rows numbered 1–10 on screen. Only
      funnel rows with an unsent address qualify. */
@@ -1231,6 +1296,10 @@ export default function App({
                 <input placeholder="Search any column" value={query}
                   onChange={e => setQuery(e.target.value)} style={S.searchInput} />
               </div>
+            )}
+            {view === "pipeline" && (
+              <ExportMenu disabled={!pipeRows.length}
+                onCsv={exportCsv} onXlsx={exportXlsx} onPdf={exportPdf} />
             )}
           </div>
         </header>

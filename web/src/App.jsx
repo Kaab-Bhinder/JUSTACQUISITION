@@ -694,6 +694,19 @@ export default function App({
              ready: !!(vertical.subject || "").trim() && !!(vertical.body || "").trim() };
   };
 
+  /* A first-touch recipient with its own finished message AND subject —
+     typed by hand, or mapped in on import — needs no shared script at all;
+     those two columns ARE its script, and sending reads them verbatim (see
+     emails.js's savedDraft/savedSubject). A follow-up has no such override:
+     it always needs its own stage script ready, draft or not. So a
+     recipient is ready to send the moment EITHER is true — not only when
+     the vertical's own script happens to be saved too. */
+  const recipientDraftComplete = (c, r) =>
+    !!(r.msgColKey && String(c.data?.[r.msgColKey] ?? "").trim()) &&
+    !!(r.subjColKey && String(c.data?.[r.subjColKey] ?? "").trim());
+  const recipientReady = (c, r, script) =>
+    script.ready || (script.kind === "script" && recipientDraftComplete(c, r));
+
   const inFunnelAll = companies.filter(c => inFunnelStage(c, stages));
   const emailable = inFunnelAll.filter(c => recipientsFor(columns, c.data).length > 0);
   const messageCount = emailable.reduce(
@@ -882,7 +895,7 @@ export default function App({
                   <Check size={11} /> Sent{many ? ` · ${shortAddr}` : ""}
                 </span>
               );
-            if (!script.ready)
+            if (!recipientReady(c, r, script))
               return (
                 <button key={r.email} className="row-btn"
                   style={{ ...S.rowBtn, opacity: 0.55 }} disabled
@@ -1090,9 +1103,8 @@ export default function App({
     .filter(c => inFunnelStage(c, stages))
     .flatMap(c => {
       const script = scriptFor(c);
-      if (!script.ready) return [];
       return recipientsFor(columns, c.data)
-        .filter(r => !sentKind(c, r.email, script.kind))
+        .filter(r => recipientReady(c, r, script) && !sentKind(c, r.email, script.kind))
         .map(r => ({ c, r }));
     });
   /* What the queue is made of, by script — the proof that rows in a linked
@@ -1413,10 +1425,12 @@ export default function App({
                   </label>
                   {!bulk ? (
                     <button className="btn-fill" style={{ ...S.btnFill, padding: "8px 14px" }}
-                      disabled={!credsReady || !scriptReady || rangeSlice.length === 0}
+                      disabled={!credsReady || rangeSlice.length === 0}
                       title={!credsReady
                         ? "Add the app password in Vertical settings → Sending account"
-                        : !scriptReady ? "Save a script in Vertical settings → Email script first" : ""}
+                        : rangeSlice.length === 0 && !scriptReady
+                          ? "Save a script in Vertical settings → Email script, or give these rows their own message and subject"
+                          : ""}
                       onClick={() => runBulk(rangeSlice)}>
                       <Send size={13} />
                       {rangeSlice.length === unsentQueue.length
@@ -1434,13 +1448,13 @@ export default function App({
                       </button>
                     </>
                   )}
-                  {(!credsReady || !scriptReady) && (
+                  {(!credsReady || (!scriptReady && unsentQueue.length === 0)) && (
                     <span style={{ display: "flex", alignItems: "center", gap: 5,
                       fontSize: 12.5, color: "var(--warn)" }}>
                       <AlertTriangle size={13} />
                       {!credsReady
                         ? "Send activates once the Gmail app password is saved in Vertical settings."
-                        : "Save a script in Vertical settings → Email script."}
+                        : "Save a script in Vertical settings → Email script, or give these rows their own message and subject."}
                     </span>
                   )}
                 </div>

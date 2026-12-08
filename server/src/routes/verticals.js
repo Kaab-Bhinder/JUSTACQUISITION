@@ -336,6 +336,9 @@ verticals.post("/:id/sending-accounts", async (req, res, next) => {
     const script = String(b.body ?? "");
     if (script.length > MAX_SCRIPT)
       return res.status(400).json({ error: "That script is too big — likely a pasted image over ~1MB. Use a smaller image." });
+    const signature = String(b.signature ?? "");
+    if (signature.length > MAX_SCRIPT)
+      return res.status(400).json({ error: "That signature is too big — likely a pasted image over ~1MB. Use a smaller image." });
 
     const dailyLimit = Number(b.dailyLimit) || 0;
     if (dailyLimit < 0) return res.status(400).json({ error: "Daily limit can't be negative." });
@@ -366,12 +369,12 @@ verticals.post("/:id/sending-accounts", async (req, res, next) => {
     const { rows } = await query(
       `INSERT INTO sending_accounts
          (vertical_id, label, smtp_user, smtp_secret, smtp_from, smtp_host, smtp_port,
-          aliases, active_alias, subject, body, daily_limit, enabled, position)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+          aliases, active_alias, subject, body, signature, daily_limit, enabled, position)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
        RETURNING id`,
       [id, String(b.label ?? "").trim().slice(0, 60) || `Account ${nextPos + 1}`,
        user, secret, String(b.smtpFrom ?? "").trim().slice(0, 100), host, port,
-       JSON.stringify(aliases), activeAlias, subject, script, dailyLimit,
+       JSON.stringify(aliases), activeAlias, subject, script, signature, dailyLimit,
        enabled, nextPos]);
 
     res.status(201).json({ created: rows[0].id, accounts: await sendingAccountsFor(id) });
@@ -435,6 +438,12 @@ verticals.patch("/:id/sending-accounts/:said", async (req, res, next) => {
       if (script.length > MAX_SCRIPT)
         return res.status(400).json({ error: "That script is too big — likely a pasted image over ~1MB." });
       set("body", script);
+    }
+    if (b.signature !== undefined) {
+      const signature = String(b.signature ?? "");
+      if (signature.length > MAX_SCRIPT)
+        return res.status(400).json({ error: "That signature is too big — likely a pasted image over ~1MB." });
+      set("signature", signature);
     }
     if (b.dailyLimit !== undefined) {
       const n = Number(b.dailyLimit) || 0;

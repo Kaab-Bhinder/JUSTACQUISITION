@@ -31,6 +31,7 @@ export const ROLES = [
   { id: "website", label: "Website" },
   { id: "notes",   label: "Notes" },
   { id: "message", label: "A per-address draft message", repeatable: true },
+  { id: "subject", label: "A per-address draft subject", repeatable: true },
 ];
 
 export const keyify = (s) => String(s ?? "")
@@ -70,7 +71,7 @@ export function validateColumns(raw) {
     seenKey.add(key);
 
     const role = ROLES.some(r => r.id === c?.role) ? c.role : null;
-    if (role === "email" || role === "message") {
+    if (role === "email" || role === "message" || role === "subject") {
       if (role === "email") emails++;
     } else if (role) {
       if (seenRole.has(role))
@@ -78,7 +79,8 @@ export function validateColumns(raw) {
       seenRole.set(role, label);
     }
 
-    const linkTo = (role === "email" || role === "message") ? keyify(c?.linkTo || "") : "";
+    const linkTo = (role === "email" || role === "message" || role === "subject")
+      ? keyify(c?.linkTo || "") : "";
     columns.push({
       key, label,
       type: COLUMN_TYPES.some(t => t.id === c?.type) ? c.type : "text",
@@ -109,18 +111,19 @@ export const emailColumns = (columns) =>
 export function recipientsFor(columns, data) {
   const out = [];
   const seen = new Set();
-  const msgColFor = (key) => (columns || []).find(m => m.role === "message" && m.linkTo === key);
+  const linkedCol = (key, role) => (columns || []).find(m => m.role === role && m.linkTo === key);
   for (const col of emailColumns(columns)) {
     /* Mirrors the server exactly: EVERY address-shaped token in a cell is a
        recipient (cells routinely stack two), deduped across the row. */
     const cell = String((data || {})[col.key] ?? "");
     const name = col.linkTo ? String((data || {})[col.linkTo] ?? "").trim() : "";
-    const msgColKey = msgColFor(col.key)?.key || "";
+    const msgColKey = linkedCol(col.key, "message")?.key || "";
+    const subjColKey = linkedCol(col.key, "subject")?.key || "";
     for (const m of cell.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) {
       const email = m[0].toLowerCase();
       if (seen.has(email)) continue;
       seen.add(email);
-      out.push({ email, name, colKey: col.key, colLabel: col.label, msgColKey });
+      out.push({ email, name, colKey: col.key, colLabel: col.label, msgColKey, subjColKey });
     }
   }
   return out;

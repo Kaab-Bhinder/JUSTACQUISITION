@@ -34,10 +34,10 @@ const blankAccount = () => ({
   clientId: `new${nextClientId++}`, id: null,
   label: "", smtpUser: "", smtpPassword: "", smtpFrom: "",
   smtpHost: "", smtpPort: "", aliasesText: "", activeAlias: "",
-  subject: "", body: "", dailyLimit: 0, enabled: true,
+  subject: "", body: "", signature: "", dailyLimit: 0, enabled: true,
   smtpConfigured: false, sentToday: 0,
   _busy: false, _err: "", _verified: false, _testState: null, _testTo: "",
-  _expanded: true, _scriptOpen: false,
+  _expanded: true, _scriptOpen: false, _sigOpen: false,
 });
 
 const fromServer = (a, clientId) => ({
@@ -45,11 +45,11 @@ const fromServer = (a, clientId) => ({
   label: a.label || "", smtpUser: a.smtpUser || "", smtpPassword: "",
   smtpFrom: a.smtpFrom || "", smtpHost: a.smtpHost || "", smtpPort: a.smtpPort || "",
   aliasesText: (a.aliases || []).join("\n"), activeAlias: a.activeAlias || "",
-  subject: a.subject || "", body: a.body || "",
+  subject: a.subject || "", body: a.body || "", signature: a.signature || "",
   dailyLimit: a.dailyLimit || 0, enabled: a.enabled !== false,
   smtpConfigured: !!a.smtpConfigured, sentToday: a.sentToday || 0,
   _busy: false, _err: "", _verified: !!a.smtpConfigured, _testState: null, _testTo: "",
-  _expanded: false, _scriptOpen: !!(a.subject || a.body),
+  _expanded: false, _scriptOpen: !!(a.subject || a.body), _sigOpen: !!a.signature,
 });
 
 export function SendingAccountsPanel({ verticalId }) {
@@ -85,7 +85,7 @@ export function SendingAccountsPanel({ verticalId }) {
         ...(a.smtpPassword ? { smtpPassword: a.smtpPassword } : {}),
         smtpFrom: a.smtpFrom, smtpHost: a.smtpHost, smtpPort: Number(a.smtpPort) || 0,
         aliases, activeAlias: aliases.includes(a.activeAlias) ? a.activeAlias : "",
-        subject: a.subject, body: a.body,
+        subject: a.subject, body: a.body, signature: a.signature,
         dailyLimit: Number(a.dailyLimit) || 0, enabled: a.enabled,
       };
       const r = a.id
@@ -313,6 +313,22 @@ function AccountCard({ a, multi, onPatch, onSave, onRemove, onVerify, onSendTest
                   placeholder="(use the vertical's body)" />
               </Field>
             </>
+          )}
+
+          {/* ---- per-account signature ---- */}
+          <button type="button" className="chip" style={{ ...S.chip, fontSize: 12, marginBottom: a._sigOpen ? 14 : 0 }}
+            onClick={() => onPatch({ _sigOpen: !a._sigOpen })}>
+            {a._sigOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+            {" "}{a.signature ? "Edit this account's signature" : "Give this account a signature (optional)"}
+          </button>
+          {a._sigOpen && (
+            <Field label="Signature">
+              <div style={{ ...S.auHint, marginBottom: 10 }}>
+                Appended to every message this account sends, after the script's own body. Blank = none.
+              </div>
+              <RichText value={a.signature} onChange={(v) => onPatch({ signature: v })} minHeight={120}
+                placeholder="Best, Jane" />
+            </Field>
           )}
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>

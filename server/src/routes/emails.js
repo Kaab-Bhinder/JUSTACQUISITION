@@ -146,7 +146,19 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
            goes out exactly as it reads, never re-merged over. Only the first
            touch has one; a follow-up's body always comes from its own script. */
         const savedDraft = (isFirstTouch && r.msgColKey) ? String(c.data?.[r.msgColKey] ?? "").trim() : "";
-        const filled = savedDraft || fillMerge(useBody, ctx);
+        const merged = savedDraft || fillMerge(useBody, ctx);
+        /* A sending account's signature is its own — appended after
+           whatever body this message carries (draft, merge, or account
+           override), never into the quoted thread below. Blank means none.
+           Either side may or may not be HTML (a plain-typed signature has
+           no tags of its own), so whichever side lacks them gets its plain
+           newlines turned into <br> before the two are joined as HTML. */
+        const signature = acct?.signature ? fillMerge(acct.signature, ctx).trim() : "";
+        const mergedHtml = looksHtml(merged), signatureHtml = looksHtml(signature);
+        const filled = !signature ? merged
+          : (mergedHtml || signatureHtml)
+            ? `${mergedHtml ? merged : merged.replace(/\n/g, "<br>")}<br><br>${signatureHtml ? signature : signature.replace(/\n/g, "<br>")}`
+            : `${merged}\n\n${signature}`;
         const isHtml = looksHtml(filled);
 
         /* Threading is follow-up logic, deliberately separate from a plain
@@ -175,7 +187,11 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
               .map(m => m.messageId);
           }
         }
-        let subj = fillMerge(useSubject, ctx).trim();
+        /* Same idea as the message draft above: a linked subject column that
+           already holds text is this one address's finished subject line,
+           and wins over re-merging the shared script's subject. */
+        const savedSubject = (isFirstTouch && r.subjColKey) ? String(c.data?.[r.subjColKey] ?? "").trim() : "";
+        let subj = savedSubject || fillMerge(useSubject, ctx).trim();
         if (isFu && !subj && prev)
           subj = /^re:/i.test(prev.subject) ? prev.subject : `Re: ${prev.subject}`;
         /* A follow-up with no thread at all still goes out — it becomes the

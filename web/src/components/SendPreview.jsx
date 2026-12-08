@@ -21,11 +21,13 @@ export function SendPreview({ c, r, vertical, org, script, credsReady, onSend, o
   /* `script` is stage-resolved by the board: the follow-up linked to this
      row's stage, or the first touch. What previews is what sends. */
   const ctx = { columns: vertical.columns, data: c.data, vertical, org, recipient: r };
-  const previewSubject = fillMerge(script?.subject ?? vertical.subject ?? "", ctx);
   /* This address may carry its own finished draft — typed by hand, or mapped
-     in on import — in the message column linked to it. That text opens here
-     exactly as it stands, never silently re-merged over; only an address
-     with nothing of its own falls back to a fresh merge of the script. */
+     in on import — in the message/subject columns linked to it. That text
+     opens here exactly as it stands, never silently re-merged over; only an
+     address with nothing of its own falls back to a fresh merge of the
+     script. */
+  const draftSubject = r.subjColKey ? String(c.data?.[r.subjColKey] ?? "").trim() : "";
+  const previewSubject = draftSubject || fillMerge(script?.subject ?? vertical.subject ?? "", ctx);
   const draft = r.msgColKey ? String(c.data?.[r.msgColKey] ?? "").trim() : "";
   const previewBody = draft || fillMerge(script?.body ?? vertical.body ?? "", ctx);
   const scriptReady = !!body.trim() && (!!subject.trim() || script?.kind !== "script");

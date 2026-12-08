@@ -188,7 +188,7 @@ const SENDING_ACCOUNT_LIST = `
          sa.smtp_user AS "smtpUser", sa.smtp_from AS "smtpFrom",
          sa.smtp_host AS "smtpHost", sa.smtp_port AS "smtpPort",
          sa.aliases, sa.active_alias AS "activeAlias",
-         sa.subject, sa.body,
+         sa.subject, sa.body, sa.signature,
          sa.daily_limit AS "dailyLimit", sa.enabled, sa.position,
          (sa.smtp_secret <> '') AS "smtpConfigured",
          sa.created_at AS "createdAt",
@@ -224,7 +224,7 @@ export async function sendingAccountAuth(id, orgId, client = pool) {
             sa.smtp_host AS "smtpHost", sa.smtp_port AS "smtpPort",
             sa.active_alias AS "smtpSendAs",
             sa.smtp_secret AS "smtpSecret",
-            sa.subject, sa.body
+            sa.subject, sa.body, sa.signature
        FROM sending_accounts sa JOIN verticals v ON v.id = sa.vertical_id
       WHERE sa.id = $1 AND v.org_id = $2`,
     [id, orgId]);
@@ -241,7 +241,7 @@ export async function enabledSendingAccountsForSend(verticalId, client = pool) {
             sa.smtp_host AS "smtpHost", sa.smtp_port AS "smtpPort",
             sa.active_alias AS "smtpSendAs",
             sa.smtp_secret AS "smtpSecret",
-            sa.subject, sa.body, sa.daily_limit AS "dailyLimit",
+            sa.subject, sa.body, sa.signature, sa.daily_limit AS "dailyLimit",
             (SELECT count(*)::int FROM emails e
               WHERE e.sending_account_id = sa.id AND e.direction = 'out'
                 AND e.at = CURRENT_DATE) AS "sentToday"

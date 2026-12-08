@@ -50,6 +50,7 @@ const ROLE_TINT = {
   email:   { background: "var(--accent-soft)", borderLeft: "3px solid var(--accent)" },
   name:    { background: "var(--good-soft)",   borderLeft: "3px solid var(--good)" },
   message: { background: "var(--warn-soft)",   borderLeft: "3px solid var(--warn)" },
+  subject: { background: "var(--warn-soft)",   borderLeft: "3px solid var(--warn)" },
 };
 
 /* Which column most likely holds the person's name for a just-marked email
@@ -470,6 +471,7 @@ export function VerticalSetup({
                         <option value="website">Website</option>
                         <option value="notes">Notes</option>
                         <option value="message">Message (draft for one address)</option>
+                        <option value="subject">Subject (draft for one address)</option>
                       </select>
                       <button type="button" className="row-btn" style={{ ...S.rowBtn, padding: "8px 9px" }}
                         aria-label={`Remove ${c.label || `column ${i + 1}`}`}
@@ -514,6 +516,27 @@ export function VerticalSetup({
                           padding: "6px 10px", fontSize: 12.5 }}
                           value={c.linkTo || ""}
                           aria-label={`Which email address ${c.label || "this message"} is the draft for`}
+                          onChange={e => setCol(i, { linkTo: e.target.value || undefined })}>
+                          <option value="">no address — not generated or sent</option>
+                          {cols.filter((o, j) => j !== i && o.role === "email" && o.label.trim())
+                            .map(o => {
+                              const k = o.key || keyify(o.label);
+                              return <option key={k} value={k}>{o.label}</option>;
+                            })}
+                        </select>
+                      </div>
+                    )}
+
+                    {/* Same link, for the subject line of that same draft. */}
+                    {c.role === "subject" && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 8,
+                        margin: "8px 0 2px 30px", fontSize: 12.5, color: "var(--mute)" }}>
+                        <Link2 size={12} style={{ color: "var(--warn)", flexShrink: 0 }} />
+                        <span>the subject for</span>
+                        <select style={{ ...S.input, width: "auto", minWidth: 150,
+                          padding: "6px 10px", fontSize: 12.5 }}
+                          value={c.linkTo || ""}
+                          aria-label={`Which email address ${c.label || "this subject"} is the draft for`}
                           onChange={e => setCol(i, { linkTo: e.target.value || undefined })}>
                           <option value="">no address — not generated or sent</option>
                           {cols.filter((o, j) => j !== i && o.role === "email" && o.label.trim())

@@ -699,12 +699,12 @@ export default function App({
   const messageCount = emailable.reduce(
     (n, c) => n + recipientsFor(columns, c.data).length, 0);
 
-  /* Fills the script's merge into every recipient's linked message column
-     that is still empty — a column already holding text, typed by hand or
-     mapped in on import, is a finished draft for that one POC and is left
-     exactly as it is. Verticals with no message columns declared do nothing
-     here (every patch comes out empty), so this changes nothing for anyone
-     who hasn't set one up. */
+  /* Fills the script's merge into every recipient's linked message and
+     subject columns that are still empty — a column already holding text,
+     typed by hand or mapped in on import, is a finished draft for that one
+     POC and is left exactly as it is. Verticals with no message/subject
+     columns declared do nothing here (every patch comes out empty), so this
+     changes nothing for anyone who hasn't set one up. */
   const fillDrafts = async () => {
     let filled = 0;
     for (const c of emailable) {
@@ -712,9 +712,11 @@ export default function App({
       if (!script.ready) continue;
       const patch = {};
       for (const r of recipientsFor(columns, c.data)) {
-        if (!r.msgColKey || String(c.data?.[r.msgColKey] ?? "").trim()) continue;
         const ctx = { columns, data: c.data, vertical, org, recipient: r };
-        patch[r.msgColKey] = fillMerge(script.body, ctx);
+        if (r.msgColKey && !String(c.data?.[r.msgColKey] ?? "").trim())
+          patch[r.msgColKey] = fillMerge(script.body, ctx);
+        if (r.subjColKey && !String(c.data?.[r.subjColKey] ?? "").trim())
+          patch[r.subjColKey] = fillMerge(script.subject, ctx);
       }
       if (!Object.keys(patch).length) continue;
       try {
@@ -723,7 +725,7 @@ export default function App({
         filled += Object.keys(patch).length;
       } catch { /* one row's failure doesn't stop the rest */ }
     }
-    if (filled) flash(`Generated ${filled} message${filled === 1 ? "" : "s"}`);
+    if (filled) flash(`Generated ${filled} draft field${filled === 1 ? "" : "s"}`);
   };
 
   const generateEmails = async () => {
@@ -754,8 +756,11 @@ export default function App({
     /* Whatever this address actually sent becomes its draft from here on —
        an edit made in the preview right before sending is exactly as much a
        "finished draft" as one typed earlier or uploaded with the sheet. */
-    if (r.msgColKey && body !== (c.data?.[r.msgColKey] ?? "")) {
-      try { merge((await api.updateCompany(c.id, { data: { [r.msgColKey]: body } })).companies); }
+    const patch = {};
+    if (r.msgColKey && body !== (c.data?.[r.msgColKey] ?? "")) patch[r.msgColKey] = body;
+    if (r.subjColKey && subject !== (c.data?.[r.subjColKey] ?? "")) patch[r.subjColKey] = subject;
+    if (Object.keys(patch).length) {
+      try { merge((await api.updateCompany(c.id, { data: patch })).companies); }
       catch { /* best-effort — the send already went through */ }
     }
     flash(`Sent to ${r.email}`);

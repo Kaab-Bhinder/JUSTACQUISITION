@@ -277,6 +277,10 @@ CREATE TABLE IF NOT EXISTS sending_accounts (
   -- account 1 pitching one way and account 2 another.
   subject       TEXT    NOT NULL DEFAULT '',
   body          TEXT    NOT NULL DEFAULT '',
+  -- Appended to every message this account sends, after the script's own
+  -- body — one mailbox, one sign-off, same as a real inbox's own signature.
+  -- Blank means none; nothing is appended.
+  signature     TEXT    NOT NULL DEFAULT '',
   -- Outbound messages/day before round robin skips this account. 0 = no cap.
   daily_limit   INTEGER NOT NULL DEFAULT 0,
   enabled       BOOLEAN NOT NULL DEFAULT true,
@@ -284,6 +288,7 @@ CREATE TABLE IF NOT EXISTS sending_accounts (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS sending_accounts_vertical_idx ON sending_accounts (vertical_id, position, id);
+ALTER TABLE sending_accounts ADD COLUMN IF NOT EXISTS signature TEXT NOT NULL DEFAULT '';
 
 -- Every vertical that already has a working single account gets it carried
 -- over as "Account 1", so the old single-account path and the new

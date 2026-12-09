@@ -232,7 +232,8 @@ export function RichText({ value, onChange, placeholder, minHeight = 220, editor
       <div ref={elRef} className="rt-editor" contentEditable suppressContentEditableWarning
         data-placeholder={placeholder || ""}
         style={{ minHeight, padding: "12px 14px", fontSize: 13.5, lineHeight: 1.6,
-          color: "var(--ink)", outline: "none", overflowWrap: "anywhere" }}
+          color: "var(--ink)", outline: "none", overflowWrap: "anywhere",
+          whiteSpace: "pre-wrap" }}
         onInput={emit}
         onBlur={emit}
         onPaste={onPaste} />

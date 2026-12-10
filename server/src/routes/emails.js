@@ -74,13 +74,13 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
       ? String(req.body?.kind ?? "") : "";
 
     if (!want.length) return res.status(400).json({ error: "Nobody to send to." });
-    if (!body.trim())
-      return res.status(400).json({ error: "A message is required." });
-    /* Follow-ups may ship subjectless on purpose - the per-recipient logic
-       below fills "Re: <the earlier email's subject>" so they thread. Only
-       the first touch, which has nothing to Re:, must bring its own. */
-    if (!subject && (!kind || kind === "script"))
-      return res.status(400).json({ error: "A subject is required for the first-touch script." });
+    /* No blanket "a message/subject is required" gate here any more: whether
+       THIS request needs the shared script at all depends on each recipient
+       — one with its own finished draft (and subject) needs neither, and
+       that's only known once its savedDraft/savedSubject are read below, per
+       recipient. A first-touch recipient with nothing — no draft of its own
+       and no shared script to fall back on — is skipped individually a few
+       lines down instead of failing every other recipient in the batch. */
 
     /* The auth-bearing read: includes the sealed credential smtp.js opens. */
     const v = await verticalAuth(req.verticalId, req.orgId);
@@ -153,6 +153,15 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
            touch has one; a follow-up's body always comes from its own script. */
         const savedDraft = (isFirstTouch && r.msgColKey) ? String(c.data?.[r.msgColKey] ?? "").trim() : "";
         const merged = savedDraft || fillMerge(useBody, ctx);
+        /* A follow-up always has a script behind it (vertical.followups).
+           A first touch with neither its own draft nor a shared script has
+           nothing to send THIS one address — skipped on its own, not a
+           reason to fail every other recipient in the batch. */
+        if (isFirstTouch && !merged.trim()) {
+          failed.push({ id: c.id, name: c.name, to: r.email,
+            why: `No message for ${r.colLabel || r.email} — give it its own draft or save the vertical's script.` });
+          continue;
+        }
         /* A sending account's signature is its own — appended after
            whatever body this message carries (draft, merge, or account
            override), never into the quoted thread below. Blank means none.
@@ -198,6 +207,11 @@ emails.post("/send", requireOrg, requireVertical, async (req, res, next) => {
            and wins over re-merging the shared script's subject. */
         const savedSubject = (isFirstTouch && r.subjColKey) ? String(c.data?.[r.subjColKey] ?? "").trim() : "";
         let subj = savedSubject || fillMerge(useSubject, ctx).trim();
+        if (isFirstTouch && !subj) {
+          failed.push({ id: c.id, name: c.name, to: r.email,
+            why: `No subject for ${r.colLabel || r.email} — give it its own subject or save the vertical's script.` });
+          continue;
+        }
         if (isFu && !subj && prev)
           subj = /^re:/i.test(prev.subject) ? prev.subject : `Re: ${prev.subject}`;
         /* A follow-up with no thread at all still goes out — it becomes the

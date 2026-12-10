@@ -196,7 +196,16 @@ async function archiveSent(vertical, { from, to, subject, text, html, messageId,
    caller decides what that means (skip the recipient, stop the batch). */
 export function roundRobinPicker(accounts) {
   const used = new Map(accounts.map((a) => [a.id, a.sentToday || 0]));
-  let i = 0;
+  /* Most sends are one recipient per request — a board Send button, a
+     preview dry run — not one big bulk batch, so a picker that always
+     started at index 0 would hand out accounts[0] on every single call and
+     never reach the rest: nothing in this request ever moves it off the
+     top. Starting from whichever account has sent the fewest TODAY (read
+     fresh from the database above, by the caller) instead makes separate
+     one-off sends converge on an even split across the day, the same as a
+     real bulk batch does within itself. */
+  let i = accounts.reduce((best, a, idx) =>
+    used.get(a.id) < used.get(accounts[best].id) ? idx : best, 0);
   return function pick() {
     for (let n = 0; n < accounts.length; n++) {
       const idx = (i + n) % accounts.length;

@@ -15,7 +15,7 @@ import { OrgForm } from "./components/OrgForm.jsx";
 import { OrgMark } from "./components/OrgMark.jsx";
 import { ExportMenu } from "./components/ExportMenu.jsx";
 
-import { emptyRow, byRole, displayValue, recipientsFor, fillMerge } from "./domain/columns.js";
+import { emptyRow, byRole, displayValue, recipientsFor, fillMerge, emailColumns } from "./domain/columns.js";
 import {
   StageCtx, DEFAULT_STAGES, stageOf, inFunnelStage, labelOf,
 } from "./domain/stages.js";
@@ -1139,6 +1139,17 @@ export default function App({
     kindBreakdown[l] = (kindBreakdown[l] || 0) + 1;
   }
 
+  /* A company with several POCs reaches every one of them in the same bulk
+     run today, back to back — fine for the mailbox, but it means two or
+     three people at the same company all hear from you within the same
+     minute, which reads as a blast, not outreach. Splitting the queue by
+     which email column it's addressed to lets each POC slot go out as its
+     own pass — POC1 everywhere first, then POC2 once that's done — so a
+     given company is only ever touched once per pass. */
+  const queueByCol = emailColumns(columns).map(col => ({
+    col, queue: unsentQueue.filter(({ r }) => r.colKey === col.key),
+  }));
+
   const rFrom = Math.max(1, Number(rangeFrom) || 1);
   const rTo = Math.min(unsentQueue.length, Number(rangeTo) || unsentQueue.length);
   const rangeSlice = rFrom <= rTo ? unsentQueue.slice(rFrom - 1, rTo) : [];
@@ -1408,6 +1419,7 @@ export default function App({
                   messages. The gap is the difference between outreach and a
                   burst Gmail throttles. */}
               {sendMode && (
+                <>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap",
                   background: "var(--surface)", border: "1px solid var(--line)",
                   borderRadius: 12, padding: "10px 14px", margin: "0 0 12px" }}>
@@ -1482,6 +1494,31 @@ export default function App({
                     </span>
                   )}
                 </div>
+
+                {/* ---- column-wise send, one POC slot at a time ----
+                    One button per email column the vertical declares — click
+                    "Email 1" and only POC1's unsent messages go out, across
+                    every company, before touching anyone's POC2. A company
+                    with three POCs then gets reached three separate times,
+                    spaced across however many passes this is run, instead of
+                    all three landing in the same run. */}
+                {queueByCol.length > 1 && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
+                    background: "var(--surface)", border: "1px solid var(--line)",
+                    borderRadius: 12, padding: "10px 14px", margin: "0 0 12px" }}>
+                    <span style={{ ...S.cellSub, whiteSpace: "nowrap" }}>send one POC slot at a time</span>
+                    {queueByCol.map(({ col, queue }) => (
+                      <button key={col.key} className="btn-ghost"
+                        style={{ ...S.btnGhost, padding: "7px 12px" }}
+                        disabled={!!bulk || !credsReady || queue.length === 0}
+                        title={queue.length === 0 ? `Nothing unsent for ${col.label}` : ""}
+                        onClick={() => runBulk(queue)}>
+                        <Send size={12} /> {col.label} ({queue.length})
+                      </button>
+                    ))}
+                  </div>
+                )}
+                </>
               )}
 
               <ListMeta rows={pipeRows} total={inFunnel.length} />

@@ -1146,8 +1146,13 @@ export default function App({
      which email column it's addressed to lets each POC slot go out as its
      own pass — POC1 everywhere first, then POC2 once that's done — so a
      given company is only ever touched once per pass. */
+  const funnelRecipients = pipeRows
+    .filter(c => inFunnelStage(c, stages))
+    .flatMap(c => recipientsFor(columns, c.data));
   const queueByCol = emailColumns(columns).map(col => ({
-    col, queue: unsentQueue.filter(({ r }) => r.colKey === col.key),
+    col,
+    queue: unsentQueue.filter(({ r }) => r.colKey === col.key),
+    total: funnelRecipients.filter(r => r.colKey === col.key).length,
   }));
 
   const rFrom = Math.max(1, Number(rangeFrom) || 1);
@@ -1507,13 +1512,13 @@ export default function App({
                     background: "var(--surface)", border: "1px solid var(--line)",
                     borderRadius: 12, padding: "10px 14px", margin: "0 0 12px" }}>
                     <span style={{ ...S.cellSub, whiteSpace: "nowrap" }}>send one POC slot at a time</span>
-                    {queueByCol.map(({ col, queue }) => (
+                    {queueByCol.map(({ col, queue, total }) => (
                       <button key={col.key} className="btn-ghost"
                         style={{ ...S.btnGhost, padding: "7px 12px" }}
                         disabled={!!bulk || !credsReady || queue.length === 0}
                         title={queue.length === 0 ? `Nothing unsent for ${col.label}` : ""}
                         onClick={() => runBulk(queue)}>
-                        <Send size={12} /> {col.label} ({queue.length})
+                        <Send size={12} /> {col.label} ({queue.length} of {total})
                       </button>
                     ))}
                   </div>

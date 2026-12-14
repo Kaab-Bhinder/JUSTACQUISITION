@@ -20,6 +20,7 @@ import {
   StageCtx, DEFAULT_STAGES, stageOf, inFunnelStage, labelOf,
 } from "./domain/stages.js";
 import { fmtDate } from "./domain/dates.js";
+import { href as linkHref } from "./domain/links.js";
 
 import { NavItem } from "./components/NavItem.jsx";
 import { Card } from "./components/Card.jsx";
@@ -916,7 +917,8 @@ export default function App({
     },
     render: c => {
       if (col.role === "email" && sendMode) return renderEmailSend(col, c);
-      const v = displayValue(col, c.data?.[col.key]);
+      const raw = c.data?.[col.key];
+      const v = displayValue(col, raw);
       if (!v) return <span style={S.cellSub}>—</span>;
       /* A generated or uploaded message runs to paragraphs — wrapping it in
          full would blow the row out to the height of the longest email on
@@ -928,6 +930,25 @@ export default function App({
             WebkitLineClamp: 4, overflow: "hidden", overflowWrap: "anywhere",
             lineHeight: 1.4 }}>{v}</span>
         );
+      }
+      /* Any link-typed column — the dedicated Website field, a LinkedIn
+         column, or any other custom url column the sheet declares — opens
+         in its own tab instead of sitting there as unclickable text. The
+         displayed text stays the trimmed chip (no scheme, no www.); the
+         raw, uncut value is what the href and the hover title carry, and
+         linkHref puts the scheme back for a bare domain exactly the way
+         Website/LinkedIn already do everywhere else in the app. */
+      if (col.type === "url") {
+        const url = linkHref(raw);
+        if (url) {
+          return (
+            <a href={url} target="_blank" rel="noreferrer noopener" title={String(raw)}
+              onClick={e => e.stopPropagation()}
+              style={{ ...S.cellStrong, color: "var(--accent)", textDecoration: "none",
+                display: "block", whiteSpace: "normal", overflowWrap: "anywhere",
+                lineHeight: 1.45 }}>{v}</a>
+          );
+        }
       }
       /* Full value, always: long addresses and URLs wrap onto extra lines and
          the row grows to fit, rather than clipping behind an ellipsis. */
